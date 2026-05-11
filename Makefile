@@ -1,6 +1,6 @@
 .PHONY: all dev dev-up dev-down proto build test lint clean kind-up kind-down helm-install \
         trigger-imds-ssrf trigger-event-stream trigger-xz-staged trigger-lottie-cdn \
-        trigger-reverse-shell trigger-credential-exfil corpus-all \
+        trigger-reverse-shell trigger-credential-exfil corpus-all smoke-live \
         ast-test safe-pin-test forensics-test slm-test docs-build docs-dev \
         build-saas test-saas
 
@@ -178,6 +178,13 @@ trigger-credential-exfil:
 corpus-all: trigger-imds-ssrf trigger-event-stream trigger-xz-staged trigger-lottie-cdn \
             trigger-reverse-shell trigger-credential-exfil
 	@echo "==> corpus reproductions complete"
+
+# ---------------------------------------------------------------------------
+# Live-API smoke harness — exercises every integration whose env var is set.
+# Missing keys produce SKIPs; only present-key check failures exit non-zero.
+# ---------------------------------------------------------------------------
+smoke-live:
+	@bash scripts/smoke-live.sh $(filter-out $@,$(MAKECMDGOALS))
 
 # ---------------------------------------------------------------------------
 # Per-component test shortcuts (Agent DELTA components)

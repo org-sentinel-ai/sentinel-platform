@@ -132,7 +132,7 @@ cd slm-service && pytest
 ### Required env vars for full functionality
 
 | Variable | Component | Purpose |
-|---|---|---|---|
+|---|---|---|
 | `ANTHROPIC_API_KEY` | forensics | Without it, returns a deterministic template; pipeline still flows |
 | `GEMINI_API_KEY` | forensics | Gemini Pro cross-check for critical severity. Optional. |
 | `GH_APP_ID` + `GH_APP_PRIVATE_KEY` | safe-pin-bot | Registration walkthrough in `safe-pin-bot/README.md` |
@@ -184,7 +184,7 @@ cd slm-service && pytest
 - **Sentinel-IR** (`internal/sir/`) is a property graph with nodes (Symbol, CallSite, Sink, Source, PackageVersion, Capability) and edges (calls, imports, flows-to, granted-capability, transitively-depends-on).
 - **Structural hash** (`internal/sir/hash.go`) computes a Merkle-like hash over normalized AST shape for logic-drift detection.
 - **Capability classification** (`internal/capabilities/`) uses regex scanning of package source for imports of `socket`, `subprocess`, `fs`, etc.
-- Per-ecosystem lockfile parsers: PyPI (`uv.lock`, `poetry.lock`, `requirements.txt`), NPM (`pnpm-lock.yaml`, `package-lock.json`). Go/Java/Rust are stubbed for future tree-sitter integration.
+- Per-ecosystem lockfile parsers: PyPI (`uv.lock`, `poetry.lock`, `requirements.txt`), NPM (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`), Go (`go.mod`, `go.sum`), Maven (`pom.xml`), Cargo (`Cargo.lock`). Tree-sitter source-level call-graph analysis for Go/Java/Rust remains deferred; capability classification today is regex-based and only wired for PyPI + NPM.
 
 ### Forensics privacy boundary
 
@@ -192,6 +192,7 @@ cd slm-service && pytest
 - **Gemini cross-check** (`forensics/app/llm.py`) runs only for critical-severity incidents when `GEMINI_API_KEY` is set. It verifies Claude's root cause and severity assessment.
 - Output is structured via Pydantic models (`PostMortem`, `SafePinPatch`, `SlackCard`, `GeminiVerification`) — raw LLM text never feeds side-effecting APIs.
 - The audit log (JSONL + MinIO Object Lock) records every LLM request hash. Don't add code paths that skip it.
+- **Server-side PDF reports** (`forensics/app/reports.py`, `POST /v1/reports/pdf`) are an **opt-in** higher-fidelity alternative to the dashboard's default client-side jsPDF path. WeasyPrint import is deferred so the service still boots when Pango/Cairo are missing; the route returns 503 in that case. The dashboard reaches it only when `NEXT_PUBLIC_USE_SERVER_PDF=true`.
 
 ### SLM Service in `slm-service/`
 
@@ -214,9 +215,8 @@ These appear in the PRD as future work but are explicitly **out of scope** in th
 - gVisor / Firecracker support
 - Neo4j or any custom graph store (Postgres CTEs are sufficient)
 - What-If Simulator ML-based latency prediction (heuristic +5ms/hop is sufficient)
-- Incident-report PDF generator server-side (client-side html2canvas is sufficient)
 - 100k-node graph rendering (1k-node WebGPU target is sufficient)
-- Sentinel-IR tree-sitter parsers for Go/Java/Rust (stubbed; regex classifier is sufficient)
+- Sentinel-IR tree-sitter source-level call-graph analysis for Go/Java/Rust (lockfile parsing is implemented; the deferred work is tree-sitter parsing of package source and capability classification for those ecosystems)
 - Multi-tenant SaaS beyond the current scaffold (single-tenant in-cluster is the current focus)
 
 ## Read these before non-trivial work

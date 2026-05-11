@@ -7,6 +7,11 @@ anthropic==0.39.0
 minio==7.2.7
 # Gemini cross-check client (optional)
 google-generativeai
+# Server-side PDF report generation (optional; needs Pango/Cairo at runtime).
+# When the native libs are absent we skip the /v1/reports/pdf route at startup.
+weasyprint==62.3
+jinja2==3.1.4
+markdown-it-py==3.0.0
 # pytest stack for unit tests
 pytest==8.3.3
 pytest-asyncio==0.24.0

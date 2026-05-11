@@ -11,8 +11,11 @@ import (
 type Ecosystem string
 
 const (
-	EcosystemPyPI Ecosystem = "pypi"
-	EcosystemNPM  Ecosystem = "npm"
+	EcosystemPyPI  Ecosystem = "pypi"
+	EcosystemNPM   Ecosystem = "npm"
+	EcosystemGoMod Ecosystem = "gomod"
+	EcosystemMaven Ecosystem = "maven"
+	EcosystemCargo Ecosystem = "cargo"
 )
 
 // Node is a single resolved package in a dependency tree.

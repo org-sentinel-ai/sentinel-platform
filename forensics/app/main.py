@@ -2,21 +2,24 @@
 
 Endpoints
 ---------
-GET  /healthz         -- liveness probe.
-POST /v1/incidents    -- main entry; takes an alert envelope, returns
-                         {post_mortem_md, safe_pin_patch, slack_card}.
-POST /v1/anonymize    -- expose the anonymiser standalone for debugging.
+GET  /healthz           -- liveness probe.
+POST /v1/incidents      -- main entry; takes an alert envelope, returns
+                           {post_mortem_md, safe_pin_patch, slack_card}.
+POST /v1/anonymize      -- expose the anonymiser standalone for debugging.
+POST /v1/reports/pdf    -- optional, high-fidelity server-side PDF render
+                           of an incident report (WeasyPrint).
 """
 from __future__ import annotations
 
 import logging
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 
 from .anonymizer import anonymize_envelope
 from .audit import AuditLog
 from .cost import CostTracker
 from .llm import ForensicsLLM
-from .models import AlertEnvelope, ForensicsResponse
+from .models import AlertEnvelope, ForensicsResponse, ReportPdfRequest
+from . import reports
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
@@ -53,3 +56,33 @@ def create_incident(envelope: AlertEnvelope):
     except Exception as e:
         logging.exception("forensics flow failed")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/v1/reports/pdf")
+def render_report_pdf(req: ReportPdfRequest):
+    """Server-side incident-report PDF (WeasyPrint).
+
+    Returns a binary PDF with ``Content-Disposition: attachment``. If
+    WeasyPrint's native deps (Pango/Cairo) are unavailable in this
+    environment, responds 503 with the import-time error so the caller
+    can fall back to the client-side renderer.
+    """
+    if not reports.weasyprint_available:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Server-side PDF generation is not enabled in this build. "
+                f"Reason: {reports.weasyprint_unavailable_reason()}"
+            ),
+        )
+    try:
+        pdf_bytes = reports.render_report_pdf(req)
+    except Exception as e:
+        logging.exception("PDF render failed")
+        raise HTTPException(status_code=500, detail=str(e))
+    filename = f"sentinel-{req.alert_id}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

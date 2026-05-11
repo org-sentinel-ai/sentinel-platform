@@ -82,3 +82,20 @@ class ForensicsResponse(BaseModel):
     safe_pin_patch: SafePinPatch
     slack_card: SlackCard
     cross_check: Optional[GeminiVerification] = None
+
+
+class ReportPdfRequest(BaseModel):
+    """Request body for server-side incident-report PDF generation.
+
+    Mirrors the data shape that ``dashboard/lib/pdf.ts`` builds today
+    (markdown for summary + post-mortem, an SVG blob for blast radius).
+    Kept intentionally simple so the dashboard can stringify whatever it
+    already has rather than reshaping its internal IncidentReport.
+    """
+    title: str = "Sentinel Incident Report"
+    alert_id: str
+    severity: str = "MEDIUM"
+    summary_md: str
+    post_mortem_md: Optional[str] = None
+    blast_radius_svg: Optional[str] = None
+    generated_at: str

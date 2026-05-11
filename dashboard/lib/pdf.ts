@@ -135,6 +135,114 @@ a { color: #34d399; }
 </html>`;
 }
 
+/**
+ * Top-level entry point used by the report UI. Honours the
+ * `NEXT_PUBLIC_USE_SERVER_PDF` env flag: when set to `"true"` we POST to
+ * the forensics service for a high-fidelity, real-vector PDF; otherwise
+ * we fall back to the client-side html2canvas + jsPDF renderer below.
+ *
+ * If the server path 503s (WeasyPrint not installed in that deployment),
+ * we transparently fall back to the client-side path so the UI keeps
+ * working.
+ */
+export async function generateIncidentPDFAuto(
+  incident: IncidentReport,
+): Promise<Blob> {
+  const useServer =
+    typeof process !== "undefined" &&
+    process.env &&
+    process.env.NEXT_PUBLIC_USE_SERVER_PDF === "true";
+
+  if (useServer) {
+    try {
+      return await generatePdfViaServer(incident);
+    } catch (err) {
+      // 503 = server build lacks WeasyPrint; degrade gracefully.
+      console.warn(
+        "Server-side PDF unavailable, falling back to client-side renderer:",
+        err,
+      );
+    }
+  }
+  return generateIncidentPDF(incident);
+}
+
+/**
+ * High-fidelity, server-rendered PDF via the forensics WeasyPrint route.
+ * The dashboard sends summary + post-mortem markdown plus an SVG blast
+ * radius; the service renders a Sentinel-branded template into a PDF
+ * with real text selection and vector graphics.
+ */
+export async function generatePdfViaServer(
+  incident: IncidentReport,
+): Promise<Blob> {
+  const forensicsUrl =
+    (typeof process !== "undefined" &&
+      process.env &&
+      process.env.NEXT_PUBLIC_FORENSICS_URL) ||
+    "http://localhost:8082";
+
+  const { alert, graph, blastRadius } = incident;
+
+  const body = {
+    title: "Sentinel Incident Report",
+    alert_id: alert.alert_id,
+    severity: alert.severity ?? "MEDIUM",
+    summary_md: buildSummaryMarkdown(incident),
+    post_mortem_md: alert.post_mortem_md ?? null,
+    blast_radius_svg: renderBlastRadiusSVG(graph, blastRadius),
+    generated_at: new Date().toISOString(),
+  };
+
+  const res = await fetch(`${forensicsUrl}/v1/reports/pdf`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(
+      `Server-side PDF render failed (${res.status}): ${detail || res.statusText}`,
+    );
+  }
+
+  return await res.blob();
+}
+
+/**
+ * Trigger a browser download of a PDF blob. Wraps the standard
+ * blob-URL + anchor-click dance so callers don't repeat it.
+ */
+export function triggerPdfDownload(blob: Blob, filename: string): void {
+  if (typeof document === "undefined") return;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  // Revoke on next tick so Safari has a chance to start the download.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function buildSummaryMarkdown(incident: IncidentReport): string {
+  const { alert, mttrSeconds } = incident;
+  const pkg = alert.package_name
+    ? `${alert.package_name}@${alert.package_version || "?"}`
+    : "—";
+  return [
+    `**Severity:** ${alert.severity}`,
+    `**Service:** ${alert.service_name || "—"}`,
+    `**Package:** ${pkg}`,
+    `**Timestamp:** ${new Date(alert.created_at).toISOString()}`,
+    `**Status:** ${alert.status}`,
+    `**Blocked:** ${alert.blocked ? "Yes" : "No"}`,
+    `**MTTR:** ${formatMTTR(mttrSeconds)}`,
+  ].join("\n\n");
+}
+
 export async function generateIncidentPDF(
   incident: IncidentReport,
 ): Promise<Blob> {

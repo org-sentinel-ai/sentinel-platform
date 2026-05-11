@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -87,6 +88,37 @@ func main() {
 			"ecosystem":   eco,
 			"suggestions": suggestions,
 		})
+	})
+
+	// POST /v1/lockfile/parse — parse a raw lockfile into a normalised DepTree.
+	// Routing precedence: explicit ?ecosystem= query param (gomod, maven, cargo,
+	// pypi, npm), else fall back to filename-based dispatch.
+	mux.HandleFunc("/v1/lockfile/parse", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		eco := r.URL.Query().Get("ecosystem")
+		filename := r.URL.Query().Get("filename")
+		body, err := io.ReadAll(io.LimitReader(r.Body, 16*1024*1024))
+		if err != nil {
+			http.Error(w, "read body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		var tree *deptree.DepTree
+		if eco != "" {
+			tree, err = parsers.ParseByEcosystem(eco, filename, body)
+		} else if filename != "" {
+			tree, err = parsers.ParseByFilename(filename, body)
+		} else {
+			http.Error(w, "ecosystem or filename query param required", http.StatusBadRequest)
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, tree)
 	})
 
 	// POST /v1/sir/build — construct a Sentinel-IR graph from lockfile + source tree.

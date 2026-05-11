@@ -4,6 +4,8 @@
 **Owner:** Founder
 **Date:** 2026-05-11
 
+> **Status note (kept for historical record):** This is the original pre-build one-pager. The product has since shipped well past this scope — including AI post-mortems, the What-If Simulator, and air-gapped deployments that this doc explicitly excluded from v1. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for what is actually built and [Sentinel-PRD.md](Sentinel-PRD.md) for the architectural intent.
+
 ---
 
 ## 1. The Problem

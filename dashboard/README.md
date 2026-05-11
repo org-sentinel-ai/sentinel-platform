@@ -60,6 +60,32 @@ If OAuth credentials are **not** provided, the dashboard automatically enables a
 
 This lets you run the full stack locally without configuring SSO.
 
+## Incident-report PDFs
+
+The dashboard supports two PDF rendering paths:
+
+| Path | Renderer | When |
+|---|---|---|
+| **Client (default)** | `html2canvas` + `jsPDF` in the browser | Always available; raster output, no extra services needed |
+| **Server (optional)** | WeasyPrint in `forensics/` | Real text selection, vector graphics, proper fonts |
+
+To enable the server-side path:
+
+```bash
+NEXT_PUBLIC_USE_SERVER_PDF=true
+NEXT_PUBLIC_FORENSICS_URL=http://localhost:8082   # default
+```
+
+When `NEXT_PUBLIC_USE_SERVER_PDF=true`, `generateIncidentPDFAuto` POSTs to
+`${NEXT_PUBLIC_FORENSICS_URL}/v1/reports/pdf` and downloads the response
+as a blob. If the forensics service returns `503` (WeasyPrint not
+installed in that build), the dashboard transparently falls back to the
+client-side renderer so the UI keeps working.
+
+The forensics Docker image ships with Pango/Cairo preinstalled; running
+the service directly via `pip install -r forensics/requirements.txt`
+requires `libpango`, `libcairo`, and `libgdk-pixbuf` on the host.
+
 ## Build
 
 ```bash

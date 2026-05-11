@@ -142,6 +142,8 @@ Numbered cleanly 001–009, no collisions:
 9. **OAuth.** Optional; set `GOOGLE_CLIENT_ID` / `GITHUB_CLIENT_ID` for SSO. Without them, the dashboard uses a dev-admin fallback.
 10. **COSign.** Optional; set `COSIGN_PUB_KEY` for model signature verification. Without it, verification is skipped with a warning.
 
+Run `make smoke-live` to exercise every present integration end-to-end and get a per-integration PASS/FAIL/SKIP table. With zero env vars set, all seven checks SKIP cleanly and the harness exits 0.
+
 ---
 
 ## Dependencies Added (For Audit)
@@ -233,3 +235,18 @@ docs/ (Docusaurus v3, 8 pages)
 ---
 
 *This snapshot reflects the full PRD implementation. All architectural scaffolding is in place; external infrastructure (live LLM APIs, Stripe keys, real kernels) is the remaining validation surface.*
+
+---
+
+## Post-snapshot additions (2026-05-11)
+
+Subsequent work landed after the snapshot above:
+
+| Addition | Where | Notes |
+|---|---|---|
+| `make smoke-live` harness | [scripts/smoke-live.sh](scripts/smoke-live.sh), [Makefile](Makefile) | 7 integrations (Anthropic, Gemini, GitHub App, Stripe, OAuth, ClickHouse, Slack). Skips on absent env vars and exits 0 with no keys; FAILs only when a present-key check actually breaks. |
+| Go / Maven / Cargo lockfile parsers | [ast-engine/internal/parsers/](ast-engine/internal/parsers/) | `go.mod`+`go.sum`, `pom.xml`, `Cargo.lock`. New `POST /v1/lockfile/parse?ecosystem=…` endpoint. 11 new tests, all green. Tree-sitter source-level analysis for these ecosystems remains deferred. |
+| Server-side PDF report endpoint | [forensics/app/reports.py](forensics/app/reports.py), [forensics/templates/report.html](forensics/templates/report.html) | `POST /v1/reports/pdf` using WeasyPrint + Jinja2 + markdown-it-py. Opt-in via `NEXT_PUBLIC_USE_SERVER_PDF=true`; client-side jsPDF stays the default. Service returns 503 if WeasyPrint native deps (Pango/Cairo) are absent. |
+| Doc polish | [README.md](README.md), [CLAUDE.md](CLAUDE.md), [AGENTS.md](AGENTS.md), [PRD.md](PRD.md) | Table separator fixes, CLAUDE↔AGENTS mermaid sync, historical-status header on PRD.md, repo de-cluttered (stray `clickhouse.test` binary removed). |
+
+The three "actual incomplete" findings from the hidden-work audit (hardcoded `tenant_id: "default"` in the SaaS telemetry batch, log-only billing event persistence, Tier-2 anonymizer LLM forwarding stub) are intentional dev-mode scaffolds gated by absent env vars and are consistent with CLAUDE.md's "multi-tenant SaaS beyond scaffold = out of scope" boundary. They do not fire in the current single-tenant in-cluster mode; expanding them is post-launch SaaS work.
