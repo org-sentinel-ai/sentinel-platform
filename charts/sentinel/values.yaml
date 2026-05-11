@@ -25,6 +25,16 @@ controlPlane:
   database:
     url: "postgres://sentinel:sentinel@sentinel-postgres:5432/sentinel?sslmode=disable"
   slackWebhookURL: ""
+  crdController:
+    enabled: false
+  clickhouse:
+    addr: ""
+  saasURL: ""
+  mtls:
+    enabled: false
+  extraEnv: []
+  extraVolumeMounts: []
+  extraVolumes: []
 
 dashboard:
   enabled: true
@@ -73,6 +83,23 @@ agent:
   enforcement:
     enabled: false
     mode: shadow
+  # XDP NIC ingress filtering (optional, requires privileged NIC access).
+  xdp:
+    enabled: false
+    interface: eth0
+  # Tier-1 SLM service endpoint.
+  slm:
+    url: "http://sentinel-slm-service:8084"
+  # mTLS bootstrap.
+  mtls:
+    enabled: false
+  # COSign model verification.
+  cosign:
+    pubKey: ""
+  # Extra env vars / volumes (used by air-gapped values for local models).
+  extraEnv: []
+  extraVolumeMounts: []
+  extraVolumes: []
 
 postgres:
   enabled: true

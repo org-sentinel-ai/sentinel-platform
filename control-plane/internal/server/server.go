@@ -1,8 +1,13 @@
 package server
 
 import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"sync"
@@ -12,6 +17,8 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/alerts"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/audit"
+	"github.com/sentinel-ai/sentinel/control-plane/internal/auth"
+	"github.com/sentinel-ai/sentinel/control-plane/internal/clickhouse"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/drift"
 	forensicsclient "github.com/sentinel-ai/sentinel/control-plane/internal/forensics_client"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/graph"
@@ -19,6 +26,7 @@ import (
 	"github.com/sentinel-ai/sentinel/control-plane/internal/otlp"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/policies"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/services"
+	"github.com/sentinel-ai/sentinel/control-plane/internal/simulator"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/slack"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/suppressions"
 	"github.com/sirupsen/logrus"
@@ -100,6 +108,10 @@ type ServerDeps struct {
 	GraphStore       *graph.Store
 	AuditStore       *audit.Store
 	Forensics        *forensicsclient.Client
+	SaaSURL          string
+	ClickHouse       *clickhouse.Client
+	Simulator        *simulator.Engine
+	NextAuthSecret   string
 }
 
 // RegisterHTTPRoutes wires REST handlers for the dashboard.
@@ -109,45 +121,58 @@ func RegisterHTTPRoutes(r *mux.Router, deps *ServerDeps) {
 		json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	}).Methods("GET")
 
+	// API sub-router with JWT session validation.
+	api := r.PathPrefix("/api/v1").Subrouter()
+	api.Use(auth.JWTAuthMiddleware(deps.NextAuthSecret))
+
 	// Events ingestion (agent → control plane)
-	r.HandleFunc("/api/v1/events", ingestEventHandler(deps)).Methods("POST")
+	api.HandleFunc("/events", ingestEventHandler(deps)).Methods("POST")
 
 	// Alerts REST
-	r.HandleFunc("/api/v1/alerts", listAlertsHandler(deps.AlertStore)).Methods("GET")
-	r.HandleFunc("/api/v1/alerts", createAlertHandler(deps.AlertStore)).Methods("POST")
-	r.HandleFunc("/api/v1/alerts/{id}", getAlertHandler(deps.AlertStore)).Methods("GET")
-	r.HandleFunc("/api/v1/alerts/{id}/ack", ackAlertHandler(deps.AlertStore)).Methods("POST")
-	r.HandleFunc("/api/v1/alerts/{id}/resolve", resolveAlertHandler(deps.AlertStore)).Methods("POST")
-	r.HandleFunc("/api/v1/alerts/{id}/suppress", suppressAlertHandler(deps.AlertStore)).Methods("POST")
+	api.HandleFunc("/alerts", listAlertsHandler(deps.AlertStore)).Methods("GET")
+	api.HandleFunc("/alerts", createAlertHandler(deps.AlertStore)).Methods("POST")
+	api.HandleFunc("/alerts/{id}", getAlertHandler(deps.AlertStore)).Methods("GET")
+	api.HandleFunc("/alerts/{id}/ack", ackAlertHandler(deps.AlertStore)).Methods("POST")
+	api.HandleFunc("/alerts/{id}/resolve", resolveAlertHandler(deps.AlertStore)).Methods("POST")
+	api.HandleFunc("/alerts/{id}/suppress", suppressAlertHandler(deps.AlertStore)).Methods("POST")
 
 	// SSE stream for live alerts
-	r.HandleFunc("/api/v1/alerts/stream", streamAlertsHandler(deps.AlertStore)).Methods("GET")
+	api.HandleFunc("/alerts/stream", streamAlertsHandler(deps.AlertStore)).Methods("GET")
 
 	// Policies REST (Week 3 deliverables)
-	r.HandleFunc("/api/v1/policies", listPoliciesHandler(deps)).Methods("GET")
-	r.HandleFunc("/api/v1/policies", createPolicyHandler(deps)).Methods("POST")
-	r.HandleFunc("/api/v1/policies/{name}", getPolicyHandler(deps)).Methods("GET")
-	r.HandleFunc("/api/v1/policies/{name}", deletePolicyHandler(deps)).Methods("DELETE")
+	api.HandleFunc("/policies", listPoliciesHandler(deps)).Methods("GET")
+	api.HandleFunc("/policies", createPolicyHandler(deps)).Methods("POST")
+	api.HandleFunc("/policies/{name}", getPolicyHandler(deps)).Methods("GET")
+	api.HandleFunc("/policies/{name}", deletePolicyHandler(deps)).Methods("DELETE")
 
 	// Suppressions REST (Week 7)
-	r.HandleFunc("/api/v1/suppressions", listSuppressionsHandler(deps)).Methods("GET")
-	r.HandleFunc("/api/v1/suppressions", createSuppressionHandler(deps)).Methods("POST")
-	r.HandleFunc("/api/v1/suppressions/{id}", deleteSuppressionHandler(deps)).Methods("DELETE")
+	api.HandleFunc("/suppressions", listSuppressionsHandler(deps)).Methods("GET")
+	api.HandleFunc("/suppressions", createSuppressionHandler(deps)).Methods("POST")
+	api.HandleFunc("/suppressions/{id}", deleteSuppressionHandler(deps)).Methods("DELETE")
 
 	// Audit log (Week 5)
-	r.HandleFunc("/api/v1/audit", listAuditHandler(deps)).Methods("GET")
+	api.HandleFunc("/audit", listAuditHandler(deps)).Methods("GET")
 
 	// Service graph (Week 6)
-	r.HandleFunc("/api/v1/graph/services", graphServicesHandler(deps)).Methods("GET")
-	r.HandleFunc("/api/v1/graph/blast-radius", blastRadiusHandler(deps)).Methods("GET")
+	api.HandleFunc("/graph/services", graphServicesHandler(deps)).Methods("GET")
+	api.HandleFunc("/graph/blast-radius", blastRadiusHandler(deps)).Methods("GET")
 
-	// OTLP ingest (Week 6)
+	// Services REST
+	api.HandleFunc("/services", listServicesHandler(deps.ServiceStore)).Methods("GET")
+
+	// OTLP ingest (Week 6) — outside /api/v1 prefix.
 	if deps.OTLPHandler != nil {
 		r.Handle("/v1/traces", deps.OTLPHandler).Methods("POST")
 	}
+	// Analytics (ClickHouse) REST
+	if deps.ClickHouse != nil {
+		api.HandleFunc("/analytics/time-series", timeSeriesHandler(deps.ClickHouse)).Methods("GET")
+		api.HandleFunc("/analytics/top-packages", topPackagesHandler(deps.ClickHouse)).Methods("GET")
+	}
 
-	// Services REST
-	r.HandleFunc("/api/v1/services", listServicesHandler(deps.ServiceStore)).Methods("GET")
+	// What-If Simulator
+	api.HandleFunc("/simulate", createSimulationHandler(deps)).Methods("POST")
+	api.HandleFunc("/simulate/{id}", getSimulationHandler(deps)).Methods("GET")
 }
 
 // ---------------------------------------------------------------------------
@@ -301,6 +326,35 @@ func ingestEventHandler(deps *ServerDeps) http.HandlerFunc {
 				SyscallName:    req.SyscallName,
 				Drift:          driftFlag,
 			})
+		}
+
+		// 8. Fire-and-forget ClickHouse write for event-time analytics.
+		if deps.ClickHouse != nil {
+			go func() {
+				if err := deps.ClickHouse.InsertEvent(clickhouse.EventRow{
+					EventID:     req.EventID,
+					Timestamp:   time.Now().UTC(),
+					ServiceName: req.ServiceName,
+					Namespace:   req.Namespace,
+					PackageName: req.PackageName,
+					DstIP:       req.DstIP,
+					DstPort:     req.DstPort,
+					SyscallName: req.SyscallName,
+					Severity:    severity,
+					Score:       0.95,
+				}); err != nil {
+					logrus.WithError(err).Warn("clickhouse insert failed")
+				}
+			}()
+		}
+
+		// 9. Forward anonymised events to SaaS control plane (privacy boundary).
+		if deps.SaaSURL != "" {
+			go func() {
+				if err := forwardToSaaS(deps.SaaSURL, req); err != nil {
+					logrus.WithError(err).Warn("saas forward failed")
+				}
+			}()
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -661,6 +715,50 @@ func blastRadiusHandler(deps *ServerDeps) http.HandlerFunc {
 }
 
 // ---------------------------------------------------------------------------
+// REST handlers — simulator
+// ---------------------------------------------------------------------------
+
+func createSimulationHandler(deps *ServerDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req simulator.SimulationRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		if req.TargetNode == "" {
+			writeErr(w, http.StatusBadRequest, "missing_target", "target_node is required")
+			return
+		}
+		id := uuid.New().String()
+		result, err := deps.Simulator.Simulate(r.Context(), deps.GraphStore, req)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "simulation_failed", err.Error())
+			return
+		}
+		deps.Simulator.Cache().Put(id, result)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"id":     id,
+			"result": result,
+		})
+	}
+}
+
+func getSimulationHandler(deps *ServerDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := mux.Vars(r)["id"]
+		result, ok := deps.Simulator.Cache().Get(id)
+		if !ok {
+			writeErr(w, http.StatusNotFound, "not_found", "simulation not found or expired")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(result)
+	}
+}
+
+// ---------------------------------------------------------------------------
 // REST handlers — services
 // ---------------------------------------------------------------------------
 
@@ -689,5 +787,199 @@ func listServicesHandler(store *services.Store) http.HandlerFunc {
 	}
 }
 
-func strPtr(s string) *string         { return &s }
-func floatPtr(f float64) *float64     { return &f }
+// ---------------------------------------------------------------------------
+// REST handlers — analytics (ClickHouse)
+// ---------------------------------------------------------------------------
+
+func timeSeriesHandler(ch *clickhouse.Client) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := clickhouse.TSQuery{
+			ServiceName: r.URL.Query().Get("service_name"),
+			Namespace:   r.URL.Query().Get("namespace"),
+			IntervalMin: 5,
+		}
+		if v := r.URL.Query().Get("interval_min"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				q.IntervalMin = n
+			}
+		}
+		if v := r.URL.Query().Get("from"); v != "" {
+			if t, err := time.Parse(time.RFC3339, v); err == nil {
+				q.From = t
+			}
+		}
+		if v := r.URL.Query().Get("to"); v != "" {
+			if t, err := time.Parse(time.RFC3339, v); err == nil {
+				q.To = t
+			}
+		}
+		if q.To.IsZero() {
+			q.To = time.Now().UTC()
+		}
+		if q.From.IsZero() {
+			q.From = q.To.Add(-24 * time.Hour)
+		}
+
+		points, err := ch.QueryTimeSeries(q)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "query_failed", err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"points": points,
+			"from":   q.From,
+			"to":     q.To,
+		})
+	}
+}
+
+func topPackagesHandler(ch *clickhouse.Client) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		limit := 10
+		if v := r.URL.Query().Get("limit"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				limit = n
+			}
+		}
+		pkgs, err := ch.QueryTopPackages(limit)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "query_failed", err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"packages": pkgs,
+			"limit":    limit,
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// SaaS forwarding helpers (privacy boundary)
+// ---------------------------------------------------------------------------
+
+var saasHTTPClient = &http.Client{Timeout: 10 * time.Second}
+
+// saasEvent is the anonymised shape forwarded to the SaaS control plane.
+type saasEvent struct {
+	EventID        string `json:"event_id"`
+	ServiceName    string `json:"service_name"`
+	Namespace      string `json:"namespace"`
+	PackageName    string `json:"package_name"`
+	PackageVersion string `json:"package_version"`
+	DstIP          string `json:"dst_ip"`
+	DstPort        int32  `json:"dst_port"`
+	SyscallName    string `json:"syscall_name"`
+	Language       string `json:"language"`
+	FunctionName   string `json:"function_name"`
+	FileName       string `json:"file_name"`
+}
+
+func forwardToSaaS(saasURL string, raw struct {
+	EventID        string `json:"event_id"`
+	ServiceName    string `json:"service_name"`
+	Namespace      string `json:"namespace"`
+	PackageName    string `json:"package_name"`
+	PackageVersion string `json:"package_version"`
+	DstIP          string `json:"dst_ip"`
+	DstPort        int32  `json:"dst_port"`
+	SyscallName    string `json:"syscall_name"`
+	Language       string `json:"language"`
+	FunctionName   string `json:"function_name"`
+	FileName       string `json:"file_name"`
+}) error {
+	ev := saasEvent{
+		EventID:        raw.EventID,
+		ServiceName:    anonymizeService(raw.ServiceName),
+		Namespace:      raw.Namespace,
+		PackageName:    anonymizePackage(raw.Language, raw.PackageName),
+		PackageVersion: raw.PackageVersion,
+		DstIP:          anonymizeIP(raw.DstIP),
+		DstPort:        raw.DstPort,
+		SyscallName:    raw.SyscallName,
+		Language:       raw.Language,
+		FunctionName:   raw.FunctionName,
+		FileName:       raw.FileName,
+	}
+	batch := map[string]interface{}{
+		"tenant_id": "default", // TODO: multi-tenant mapping from cluster registration
+		"events":    []saasEvent{ev},
+		"ts":        time.Now().UTC().Format(time.RFC3339),
+	}
+	body, err := json.Marshal(batch)
+	if err != nil {
+		return fmt.Errorf("marshal: %w", err)
+	}
+	req, err := http.NewRequest(http.MethodPost, saasURL+"/api/v1/telemetry", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Sentinel-Tenant-ID", "default")
+	resp, err := saasHTTPClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("post: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("saas returned %s", resp.Status)
+	}
+	return nil
+}
+
+func hashSaaS(value string, prefix string) string {
+	mac := hmac.New(sha256.New, []byte("sentinel-dev-anonymizer"))
+	mac.Write([]byte(value))
+	return fmt.Sprintf("%s_%s", prefix, hex.EncodeToString(mac.Sum(nil))[:16])
+}
+
+func anonymizeIP(ip string) string {
+	if ip == "" {
+		return ""
+	}
+	parsed := net.ParseIP(ip)
+	if parsed == nil {
+		return "INVALID"
+	}
+	if parsed.IsLoopback() {
+		return "127.0.0.0/8"
+	}
+	if parsed.IsLinkLocalUnicast() || parsed.IsLinkLocalMulticast() {
+		return "169.254.0.0/16"
+	}
+	privates := []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}
+	for _, cidr := range privates {
+		_, netw, _ := net.ParseCIDR(cidr)
+		if netw.Contains(parsed) {
+			return cidr
+		}
+	}
+	if parsed.IsPrivate() {
+		return "PRIVATE"
+	}
+	ip4 := parsed.To4()
+	if ip4 != nil {
+		_, netw, _ := net.ParseCIDR(ip4.String() + "/24")
+		return "PUBLIC_" + hashSaaS(netw.String(), "net")[len("net_"):]
+	}
+	_, netw, _ := net.ParseCIDR(parsed.String() + "/48")
+	return "PUBLIC_" + hashSaaS(netw.String(), "net")[len("net_"):]
+}
+
+func anonymizePackage(ecosystem, name string) string {
+	if ecosystem == "" {
+		ecosystem = "pypi"
+	}
+	return fmt.Sprintf("%s:%s", ecosystem, hashSaaS(fmt.Sprintf("%s/%s", ecosystem, name), "pkg"))
+}
+
+func anonymizeService(name string) string {
+	if name == "" {
+		return ""
+	}
+	return fmt.Sprintf("svc-%s", uuid.NewSHA1(uuid.MustParse("c8c2c2c4-7e15-4a1b-bd23-3aa6a9f5e7c1"), []byte(name)))
+}
+
+func strPtr(s string) *string     { return &s }
+func floatPtr(f float64) *float64 { return &f }

@@ -1,0 +1,144 @@
+# values-airgapped.yaml — Sentinel Helm values for air-gapped / Sovereign tier.
+#
+# This file completely disables external SaaS egress and relies on
+# in-cluster Tier-1 inference.  No Anthropic, no Stripe, no public
+# OCI registries.
+#
+# Usage:
+#   helm install sentinel charts/sentinel \
+#     --namespace sentinel --create-namespace \
+#     -f charts/sentinel/values-airgapped.yaml
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Private registry credentials for signed model artifacts and images.
+imagePullSecrets:
+  - name: sentinel-registry-secret
+
+controlPlane:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: sentinel/control-plane
+    tag: latest
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    grpcPort: 50051
+    httpPort: 8080
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 128Mi
+  database:
+    url: "postgres://sentinel:sentinel@sentinel-postgres:5432/sentinel?sslmode=disable"
+  # Disable Slack and all SaaS callbacks.
+  slackWebhookURL: ""
+  extraEnv:
+    # Air-gapped: no SaaS control plane.
+    - name: SENTINEL_SAAS_URL
+      value: ""
+    # Disable Tier-2 forensics (no external LLM).
+    - name: FORENSICS_URL
+      value: ""
+    - name: ANTHROPIC_API_KEY
+      value: ""
+    # Point AST engine at in-cluster service.
+    - name: AST_ENGINE_URL
+      value: "http://ast-engine:8081"
+
+dashboard:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: sentinel/dashboard
+    tag: latest
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 3000
+  resources:
+    limits:
+      cpu: 500m
+      memory: 256Mi
+    requests:
+      cpu: 100m
+      memory: 64Mi
+  extraEnv:
+    - name: NEXT_PUBLIC_STRIPE_ENABLED
+      value: "false"
+
+agent:
+  enabled: true
+  image:
+    repository: sentinel/agent
+    tag: latest
+    pullPolicy: IfNotPresent
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 256Mi
+    requests:
+      cpu: 250m
+      memory: 64Mi
+  privileged: true
+  hostPID: true
+  hostNetwork: false
+  logLevel: info
+  enforcement:
+    enabled: true
+    mode: enforce
+  extraEnv:
+    # In-cluster Tier-1 SLM endpoint.
+    - name: SLM_URL
+      value: "http://sentinel-slm:8083"
+    # Cosign public key for model verification.
+    # Mount this from a Secret or ConfigMap in the daemonset template.
+    - name: COSIGN_PUB_KEY
+      value: "/etc/sentinel/cosign/cosign.pub"
+  extraVolumeMounts:
+    - name: cosign-pub-key
+      mountPath: /etc/sentinel/cosign
+      readOnly: true
+    - name: local-models
+      mountPath: /var/lib/sentinel/models
+      readOnly: true
+  extraVolumes:
+    - name: cosign-pub-key
+      secret:
+        secretName: sentinel-cosign-pub
+        optional: true
+    - name: local-models
+      configMap:
+        name: sentinel-models
+        optional: true
+
+postgres:
+  enabled: true
+  image:
+    repository: postgres
+    tag: 16-alpine
+  persistence:
+    enabled: true
+    size: 10Gi
+  auth:
+    username: sentinel
+    password: sentinel
+    database: sentinel
+
+# MinIO stays enabled for forensic audit logs (local-only).
+minio:
+  enabled: true
+  image:
+    repository: minio/minio
+    tag: latest
+  persistence:
+    enabled: true
+    size: 10Gi
+  auth:
+    rootUser: sentinel
+    rootPassword: sentinel123

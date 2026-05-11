@@ -148,6 +148,9 @@ func (s *Store) getTx(ctx context.Context, q queryer, name string) (*Policy, err
 	if err := json.Unmarshal([]byte(conditions.String), &p); err != nil {
 		return nil, fmt.Errorf("unmarshal policy: %w", err)
 	}
+	if p.Kind != "" && p.Kind != "SentinelPolicy" {
+		return nil, errors.New("not a sentinel policy")
+	}
 	return &p, nil
 }
 
@@ -172,9 +175,48 @@ func (s *Store) List(ctx context.Context) ([]*Policy, error) {
 			// Skip malformed rows but keep going.
 			continue
 		}
+		if p.Kind != "" && p.Kind != "SentinelPolicy" {
+			continue
+		}
 		out = append(out, &p)
 	}
 	return out, nil
+}
+
+// Sync persists a raw JSON document for non-SentinelPolicy CRD kinds.
+// It stores in the same policies table but bypasses SentinelPolicy-specific
+// validation so that BlastRadiusBudget and SafePinPolicy can coexist.
+func (s *Store) Sync(ctx context.Context, name, kind string, conditions []byte, actor string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	const sqlText = `
+		INSERT INTO policies (policy_id, name, description, action, conditions, enabled, created_by)
+		VALUES ($1, $2, $3, $4, $5, true, $6)
+		ON CONFLICT (policy_id) DO UPDATE
+		SET name = EXCLUDED.name,
+		    description = EXCLUDED.description,
+		    action = EXCLUDED.action,
+		    conditions = EXCLUDED.conditions,
+		    updated_at = now()
+	`
+	desc := kind + " managed by CRD controller"
+	action := "LOG"
+	if _, err := tx.Exec(ctx, sqlText, name, name, desc, action, conditions, actor); err != nil {
+		return fmt.Errorf("sync policy: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+// GetSource returns the created_by value for a policy, used by the
+// filesystem watcher to respect CRD precedence.
+func (s *Store) GetSource(ctx context.Context, name string) (string, error) {
+	var actor string
+	err := s.pool.QueryRow(ctx, `SELECT created_by FROM policies WHERE policy_id = $1`, name).Scan(&actor)
+	return actor, err
 }
 
 // PurgeExpired removes any policies whose expiresAt has passed. Called from

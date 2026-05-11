@@ -17,6 +17,7 @@
 //!     done in userspace (DWARF / interpreter struct walking).
 
 pub mod lsm;
+pub mod xdp;
 
 use aya_ebpf::{
     helpers::{

@@ -14,6 +14,8 @@ import (
 	"github.com/rs/cors"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/alerts"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/audit"
+	"github.com/sentinel-ai/sentinel/control-plane/internal/clickhouse"
+	"github.com/sentinel-ai/sentinel/control-plane/internal/controller"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/db"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/drift"
 	forensicsclient "github.com/sentinel-ai/sentinel/control-plane/internal/forensics_client"
@@ -41,6 +43,8 @@ func main() {
 		policiesDir    = flag.String("policies-dir", getEnv("SENTINEL_POLICIES_DIR", "/etc/sentinel/policies"), "Directory containing SentinelPolicy YAML files")
 		astEngineURL   = flag.String("ast-engine-url", getEnv("AST_ENGINE_URL", "http://ast-engine:8081"), "AST engine base URL")
 		forensicsURL   = flag.String("forensics-url", getEnv("FORENSICS_URL", "http://forensics:8082"), "Forensics service base URL")
+		saasURL        = flag.String("saas-url", getEnv("SENTINEL_SAAS_URL", ""), "SaaS control plane URL")
+		nextAuthSecret = flag.String("nextauth-secret", getEnv("NEXTAUTH_SECRET", ""), "NextAuth secret for JWT validation")
 	)
 	flag.Parse()
 
@@ -102,19 +106,48 @@ func main() {
 		}
 	}()
 
+	// CRD controller (optional).
+	if os.Getenv("ENABLE_CRD_CONTROLLER") == "true" {
+		crdController := controller.New(policyStore, policyWatcher, auditStore)
+		go func() {
+			if err := crdController.Run(ctx); err != nil && err != context.Canceled {
+				log.WithError(err).Warn("CRD controller exited")
+			}
+		}()
+	}
+
+	// ClickHouse is optional — enabled via CLICKHOUSE_ADDR.
+	var chClient *clickhouse.Client
+	if chAddr := getEnv("CLICKHOUSE_ADDR", ""); chAddr != "" {
+		chUser := getEnv("CLICKHOUSE_USER", "")
+		chPass := getEnv("CLICKHOUSE_PASSWORD", "")
+		var err error
+		chClient, err = clickhouse.NewClientWithAuth(chAddr, chUser, chPass)
+		if err != nil {
+			log.WithError(err).Warn("clickhouse unavailable, continuing without analytics")
+		} else {
+			if err := chClient.CreateEventsTable(); err != nil {
+				log.WithError(err).Warn("clickhouse create table failed, continuing")
+			}
+		}
+	}
+
 	deps := &server.ServerDeps{
-		AlertStore:    alertStore,
-		PolicyStore:   policyStore,
-		PolicyWatcher: policyWatcher,
-		ServiceStore:  serviceStore,
-		Novelty:       noveltyDetector,
-		Suppressions:  suppressionStore,
-		Slack:         slackNotifier,
-		Drift:         driftDetector,
-		OTLPHandler:   otlpHandler,
-		GraphStore:    graphStore,
-		AuditStore:    auditStore,
-		Forensics:     forensicsClient,
+		AlertStore:     alertStore,
+		PolicyStore:    policyStore,
+		PolicyWatcher:  policyWatcher,
+		ServiceStore:   serviceStore,
+		Novelty:        noveltyDetector,
+		Suppressions:   suppressionStore,
+		Slack:          slackNotifier,
+		Drift:          driftDetector,
+		OTLPHandler:    otlpHandler,
+		GraphStore:     graphStore,
+		AuditStore:     auditStore,
+		Forensics:      forensicsClient,
+		NextAuthSecret: *nextAuthSecret,
+		ClickHouse:     chClient,
+		SaaSURL:        *saasURL,
 	}
 
 	// gRPC server.

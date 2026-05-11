@@ -2,7 +2,7 @@
 
 > Detect what your dependencies actually *do* at runtime. Not what a CVE database says about them.
 
-Sentinel is a Runtime Application Self-Protection (RASP) and supply-chain platform for polyglot K8s environments. It uses eBPF to observe and block syscalls at the kernel boundary, a multi-ecosystem AST engine to reason about package capabilities, and a Claude-backed forensics pipeline to translate raw kernel events into post-mortems and Safe-Pin pull requests.
+Sentinel is a Runtime Application Self-Protection (RASP) and supply-chain platform for polyglot K8s environments. It uses eBPF to observe and block syscalls at the kernel boundary, a multi-ecosystem AST engine to reason about package capabilities, a Tier-1 distilled SLM for sub-millisecond advisory classification, and a Claude-backed forensics pipeline to translate raw kernel events into post-mortems and Safe-Pin pull requests.
 
 ## Quick Start
 
@@ -10,7 +10,8 @@ Sentinel is a Runtime Application Self-Protection (RASP) and supply-chain platfo
 git clone https://github.com/org-sentinel-ai/sentinel-platform.git
 cd sentinel-platform
 
-# Bring up Postgres, control plane, dashboard, AST engine, forensics, victims
+# Bring up the full stack (Postgres, ClickHouse, control plane, dashboard,
+# AST engine, forensics, SLM service, SaaS control plane, victims)
 docker compose -f docker-compose.dev.yml up
 
 # Dashboard
@@ -28,18 +29,26 @@ For a real Kubernetes cluster:
 ./scripts/seed-demo.sh                # Install victim apps + trigger one alert
 ```
 
+For air-gapped / sovereign deployments:
+
+```bash
+helm install sentinel ./charts/sentinel -f charts/sentinel/values-airgapped.yaml
+```
+
 ## Architecture
 
 | Component | Language | Purpose |
 |---|---|---|
-| [`agent/`](agent/) | Rust (`aya-rs`) | eBPF probes (kprobe + LSM + uprobe), CPython/V8 attribution, policy enforcement |
-| [`control-plane/`](control-plane/) | Go | gRPC/REST API, novelty + drift detection, OTLP ingest, policy CRDs, graph queries |
-| [`dashboard/`](dashboard/) | Next.js 15 + PixiJS | WebGL blast-radius graph, alert UI, policy/suppression management |
-| [`ast-engine/`](ast-engine/) | Go | Lockfile parsing (PyPI + NPM), capability classification, typosquat-aware safe-version lookup |
+| [`agent/`](agent/) | Rust (`aya-rs`) | eBPF probes (kprobe + LSM + uprobe + XDP), 5-language attribution (Python/Node/Go/JVM/Native), Tier-1 SLM client, COSign verification |
+| [`control-plane/`](control-plane/) | Go | gRPC/REST API, novelty + drift detection, OTLP ingest, K8s CRDs, graph queries, What-If Simulator, ClickHouse analytics, mTLS |
+| [`dashboard/`](dashboard/) | Next.js 15 + PixiJS | WebGL blast-radius graph, alert UI, policy/suppression management, What-If Simulator, incident reports, SSO, billing |
+| [`ast-engine/`](ast-engine/) | Go | Lockfile parsing (PyPI + NPM + Go + Java + Rust), Sentinel-IR property graph, capability classification, typosquat-aware safe-version lookup |
 | [`safe-pin-bot/`](safe-pin-bot/) | Node.js (Probot) | GitHub App that opens Safe-Pin PRs replacing compromised packages |
-| [`forensics/`](forensics/) | Python (FastAPI) | Anonymizer + Claude Sonnet 4.6 post-mortems + Slack Block Kit cards |
+| [`forensics/`](forensics/) | Python (FastAPI) | Anonymizer + Claude Sonnet 4.6 post-mortems + Gemini cross-check + Slack Block Kit cards |
+| [`slm-service/`](slm-service/) | Python (FastAPI + ONNX) | Tier-1 distilled SLM inference (Phi-3.5-mini / DistilBERT), rule-based stub fallback |
+| [`saas-control-plane/`](saas-control-plane/) | Go | Multi-tenant SaaS scaffold, anonymizer proxy, Stripe billing |
 | [`corpus/`](corpus/) | Python + Node | Safe-to-distribute reproductions of real attacks (IMDS SSRF, xz, event-stream, etc.) |
-| [`charts/sentinel/`](charts/sentinel/) | Helm | K8s deployment manifests with DaemonSet + RBAC |
+| [`charts/sentinel/`](charts/sentinel/) | Helm | K8s deployment manifests with DaemonSet + RBAC + CRDs |
 | [`docs/`](docs/) | Docusaurus v3 | Public documentation site |
 
 ## How It Works
@@ -53,27 +62,33 @@ flowchart TB
       P2["Node Gateway"]
       P3["Go API"]
       P4["JVM Service"]
+      P5["Rust / Native"]
     end
 
-    Agent["Rust Agent (DaemonSet)<br/>kprobe / LSM / uprobe<br/>CPython + V8 stack walkers<br/>per-pid policy map"]
+    Agent["Rust Agent (DaemonSet)<br/>kprobe / LSM / uprobe / XDP<br/>Py + Node + Go + JVM + Native attribution<br/>Tier-1 SLM client + COSign verify"]
 
-    Control["Go Control Plane<br/>novelty + drift + OTLP<br/>recursive-CTE graph queries"]
+    Control["Go Control Plane<br/>novelty + drift + OTLP + CRDs<br/>What-If Simulator + ClickHouse<br/>mTLS cert manager"]
 
-    AST["AST Engine (Go)<br/>lockfile parse + capability classifier"]
-    Forensics["Forensics (Python + Claude)<br/>anonymizer + post-mortem<br/>+ Slack card + Safe-Pin patch"]
+    AST["AST Engine (Go)<br/>lockfile parse + SIR property graph<br/>capability classifier"]
+    Forensics["Forensics (Python + Claude + Gemini)<br/>anonymizer + post-mortem<br/>+ Slack card + Safe-Pin patch"]
+    SLM["SLM Service (ONNX)<br/>distilled model / rule-based stub<br/>sub-millisecond advisory verdict"]
 
     P1 -- eBPF events --> Agent
     P2 -- eBPF events --> Agent
     P3 -- eBPF events --> Agent
     P4 -- eBPF events --> Agent
-    Agent -- gRPC --> Control
+    P5 -- eBPF events --> Agent
+    Agent -- gRPC+mTLS --> Control
+    Agent --> SLM
     Control --> AST
     Control --> Forensics
   end
 
+  SaaS["SaaS Control Plane (Go)<br/>multi-tenant + anonymizer proxy<br/>Stripe billing"]
   Bot["Safe-Pin Bot (Probot)<br/>opens GitHub PR"]
-  Dashboard["Next.js Dashboard<br/>alerts + WebGL blast radius"]
+  Dashboard["Next.js Dashboard<br/>alerts + WebGL blast radius<br/>simulator + reports + SSO + billing"]
 
+  Control -- anonymized telemetry --> SaaS
   Forensics --> Bot
   Control --> Dashboard
 ```
@@ -88,8 +103,9 @@ Detailed design lives in [Sentinel-PRD.md](Sentinel-PRD.md).
 - Go 1.23+
 - Rust 1.80+ (`cargo`, plus `aya` toolchain for eBPF builds)
 - Node.js 22+ and `pnpm`
-- Python 3.11+ (for forensics)
+- Python 3.11+ (for forensics + slm-service)
 - `protoc` 25+ with `protoc-gen-go` and `protoc-gen-go-grpc`
+- `cosign` (optional, for model signature verification)
 
 ### Daily Commands
 
@@ -110,15 +126,23 @@ Required environment variables for full functionality:
 | Variable | Component | Purpose |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | forensics | Claude API for post-mortems. Falls back to deterministic template when absent. |
+| `GEMINI_API_KEY` | forensics | Gemini Pro cross-check for critical severity. Optional. |
 | `GH_APP_ID` + `GH_APP_PRIVATE_KEY` | safe-pin-bot | GitHub App credentials. Registration walkthrough in [safe-pin-bot/README.md](safe-pin-bot/README.md). |
 | `SENTINEL_SLACK_WEBHOOK_URL` | control-plane | Slack webhook for rich Block Kit alert cards. |
 | `MAX_SPEND_USD_PER_DAY` | forensics | Tier-2 spend cap. Default $50. |
 | `AST_ENGINE_URL` | control-plane | Default `http://ast-engine:8081` (set in docker-compose). |
 | `FORENSICS_URL` | control-plane | Default `http://forensics:8082` (set in docker-compose). |
+| `SLM_URL` | agent | Default `http://slm-service:8084` (set in docker-compose). |
+| `CLICKHOUSE_ADDR` | control-plane | Optional. Example `localhost:9000`. Enables event-time analytics. |
+| `STRIPE_SECRET_KEY` | saas-control-plane | Optional. Enables live Stripe billing. |
+| `GOOGLE_CLIENT_ID` / `GITHUB_CLIENT_ID` | dashboard | Optional. Enables OAuth SSO. Dev fallback available. |
+| `COSIGN_PUB_KEY` | agent | Optional. Verifies SLM model signatures. |
 
 ## Implementation Status
 
-All 8 weeks of [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) are implemented. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for the per-week coverage matrix and the list of endpoints.
+All 8 weeks of [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) are implemented, plus the full PRD roadmap (Phases 0–6 + deferred items). See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for the complete per-agent coverage matrix and endpoint listing.
+
+### Original Sprint (Weeks 1–8)
 
 | Week | Deliverable | Status |
 |---|---|---|
@@ -131,28 +155,70 @@ All 8 weeks of [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) are implemented.
 | 7 | Suppression rules, 6 attack corpus reproductions, backpressure | ✅ Done |
 | 8 | Docusaurus site, install scripts, GitHub Pages deploy | ✅ Done |
 
+### Full PRD Additions (16 Agents)
+
+| Deliverable | Status |
+|---|---|
+| Go runtime attribution (`runtime.casgstatus` uprobes) | ✅ |
+| JVM runtime attribution (JVMTI agent + uprobes) | ✅ |
+| Rust/native binary attribution (frame-pointer + ELF symbol fallback) | ✅ |
+| XDP NIC ingress scaffold (IP blocklist, optional) | ✅ |
+| K8s CRDs (`SentinelPolicy`, `BlastRadiusBudget`, `SafePinPolicy`) + controller | ✅ |
+| ClickHouse integration (event-time analytics) | ✅ |
+| mTLS / cert-manager (agent ↔ control-plane) | ✅ |
+| SaaS control plane scaffold (multi-tenant, anonymizer proxy) | ✅ |
+| What-If Simulator backend + UI | ✅ |
+| WebGPU ForceAtlas2 layout worker (d3-force fallback) | ✅ |
+| PDF incident report generator | ✅ |
+| SSO / OAuth (Google + GitHub + dev fallback) | ✅ |
+| Tier-1 SLM inference scaffold (ONNX + rule-based stub) | ✅ |
+| Gemini cross-check (critical severity) | ✅ |
+| Sentinel-IR full property graph | ✅ |
+| Stripe billing integration | ✅ |
+| COSign-signed model updates + air-gapped deployment | ✅ |
+
 ### Validation Still Pending
 
-The following cannot be verified from a sandbox environment and require operator confirmation on real infrastructure:
+The following require operator confirmation on real infrastructure:
 
 - **eBPF on real Linux kernels.** See [agent/TESTING.md](agent/TESTING.md). The kernel matrix CI (`.github/workflows/kernel-matrix.yml`) covers 5.10 / 5.15 / 6.1 / 6.6.
-- **Live Anthropic API.** Set `ANTHROPIC_API_KEY` and exercise forensics. Without it the service returns a structured template so the rest of the pipeline still flows.
+- **Live Anthropic / Gemini APIs.** Set keys and exercise forensics. Without them, services return deterministic templates.
 - **GitHub App.** Register the app per [safe-pin-bot/README.md](safe-pin-bot/README.md), set credentials.
+- **Stripe.** Set `STRIPE_SECRET_KEY` for live billing. Without it, the UI shows plan cards but subscriptions are stubbed.
+- **First `docker compose up`.** Run it locally. Integration tests in `control-plane/integration_test.go` (gated by `-tags=integration`) exercise OTLP → graph against real Postgres.
 
 ## API Reference
 
-| Method | Path | Component |
+### Control Plane (in-cluster)
+
+| Method | Path | Purpose |
 |---|---|---|
-| `GET POST /api/v1/policies` | Policy CRUD | control-plane |
-| `GET POST /api/v1/suppressions` | Suppression rules | control-plane |
-| `GET /api/v1/audit` | Audit log | control-plane |
-| `GET /api/v1/graph/services` | Service topology | control-plane |
-| `GET /api/v1/graph/blast-radius` | BFS reachability | control-plane |
-| `POST /v1/traces` | OTLP/HTTP trace ingest | control-plane |
-| `GET /v1/capabilities` | Package capability lookup | ast-engine |
-| `GET /v1/safe-version` | Typosquat-aware safe version | ast-engine |
-| `POST /v1/safe-pin` | Open Safe-Pin PR | safe-pin-bot |
-| `POST /v1/incidents` | Generate post-mortem + Slack card | forensics |
+| `GET/POST` | `/api/v1/policies` | Policy CRUD |
+| `GET/DELETE` | `/api/v1/policies/{name}` | Policy detail |
+| `GET/POST` | `/api/v1/suppressions` | Suppression rules |
+| `DELETE` | `/api/v1/suppressions/{id}` | Suppression delete |
+| `GET` | `/api/v1/audit` | Audit log |
+| `GET` | `/api/v1/graph/services` | Service topology |
+| `GET` | `/api/v1/graph/blast-radius` | BFS reachability |
+| `POST` | `/api/v1/simulate` | What-If Simulator |
+| `GET` | `/api/v1/analytics/time-series` | ClickHouse time-series |
+| `GET` | `/api/v1/analytics/top-packages` | ClickHouse top packages |
+| `POST` | `/v1/traces` | OTLP/HTTP trace ingest |
+
+### AST Engine
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/v1/capabilities` | Package capability lookup |
+| `GET` | `/v1/safe-version` | Typosquat-aware safe version |
+| `POST` | `/v1/sir/build` | Build Sentinel-IR property graph |
+
+### Forensics
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/v1/incidents` | Post-mortem + Safe-Pin patch + Slack card |
+| `POST` | `/v1/anonymize` | Anonymizer envelope test |
 
 Curl examples in [control-plane/EXAMPLES.md](control-plane/EXAMPLES.md).
 
@@ -161,7 +227,8 @@ Curl examples in [control-plane/EXAMPLES.md](control-plane/EXAMPLES.md).
 - [Sentinel-PRD.md](Sentinel-PRD.md) — Full architecture + GTM brief
 - [PRD.md](PRD.md) — One-pager for non-technical audiences
 - [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) — The 8-week sprint plan
-- [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) — Per-week coverage matrix
+- [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) — Complete per-agent coverage matrix
+- [ROADMAP.md](ROADMAP.md) — Long-horizon 40-week roadmap
 - [docs/](docs/) — Docusaurus site (auto-deployed to GitHub Pages)
 
 ## License

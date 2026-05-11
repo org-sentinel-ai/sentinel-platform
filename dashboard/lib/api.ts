@@ -161,6 +161,48 @@ export interface BlastRadiusResponse {
   paths?: { source: string; target: string }[];
 }
 
+export interface IncidentEvent {
+  time: string;
+  label: string;
+}
+
+export interface IncidentReport {
+  alert: AlertDetail;
+  graph?: GraphPayload;
+  blastRadius?: BlastRadiusResponse;
+  events: IncidentEvent[];
+  mttrSeconds?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Simulation
+// ---------------------------------------------------------------------------
+
+export interface SimulationPath {
+  source: string;
+  target: string;
+}
+
+export interface LatencyImpact {
+  baseline_p50?: number;
+  baseline_p99?: number;
+  simulated_p50?: number;
+  simulated_p99?: number;
+}
+
+export interface SimulationResponse {
+  simulation_id?: string;
+  broken_paths?: SimulationPath[];
+  degraded_paths?: SimulationPath[];
+  surviving_paths_count?: number;
+  latency_impact?: LatencyImpact;
+}
+
+export interface SimulationRequest {
+  node_id: string;
+  action: "BLOCK" | "QUARANTINE" | "ISOLATE" | string;
+}
+
 // ---------------------------------------------------------------------------
 // fetch wrapper
 // ---------------------------------------------------------------------------
@@ -295,6 +337,96 @@ export const graphApi = {
 };
 
 // ---------------------------------------------------------------------------
+// Report builder
+// ---------------------------------------------------------------------------
+
+export async function fetchAlertForReport(
+  id: string,
+): Promise<IncidentReport> {
+  const alert = await alertsApi.get(id);
+  let graph: GraphPayload | undefined;
+  let blastRadius: BlastRadiusResponse | undefined;
+
+  if (alert.service_name) {
+    try {
+      graph = await graphApi.services();
+      blastRadius = await graphApi.blastRadius(alert.service_name);
+    } catch {
+      // Graph data is best-effort.
+    }
+  }
+
+  const events: IncidentEvent[] = [];
+  events.push({
+    time: alert.created_at,
+    label: `Alert created — ${alert.severity} severity (${alert.anomaly_type || "unknown type"})`,
+  });
+  if (alert.blocked) {
+    events.push({
+      time: alert.created_at,
+      label: "Traffic blocked by policy",
+    });
+  }
+  if (alert.safe_pin_patch) {
+    events.push({
+      time: alert.created_at,
+      label: `Safe-Pin PR opened: ${alert.safe_pin_patch.title}`,
+    });
+  }
+  if (alert.resolved_at) {
+    events.push({
+      time: alert.resolved_at,
+      label: "Alert resolved",
+    });
+  }
+  events.sort(
+    (a, b) => new Date(a.time).getTime() - new Date(b.time).getTime(),
+  );
+
+  let mttrSeconds: number | undefined;
+  if (alert.created_at && alert.resolved_at) {
+    mttrSeconds = Math.round(
+      (new Date(alert.resolved_at).getTime() -
+        new Date(alert.created_at).getTime()) /
+        1000,
+    );
+  }
+
+  return { alert, graph, blastRadius, events, mttrSeconds };
+}
+
+// ---------------------------------------------------------------------------
+// Helpers shared between client components
+// ---------------------------------------------------------------------------
+// Billing
+// ---------------------------------------------------------------------------
+
+export interface SubscriptionResponse {
+  customer_id: string;
+  subscription_id: string;
+  status: string;
+  plan: string;
+}
+
+export interface InvoicePreviewResponse {
+  invoice_id: string;
+  amount_due: number;
+  currency: string;
+}
+
+export const billingApi = {
+  subscribe: (body: { tenant_id: string; email: string; plan: string }) =>
+    request<SubscriptionResponse>("/api/v1/billing/subscribe", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  invoice: (customerId: string) =>
+    request<InvoicePreviewResponse>(
+      `/api/v1/billing/invoice?customer_id=${encodeURIComponent(customerId)}`,
+    ),
+};
+
+// ---------------------------------------------------------------------------
 // Helpers shared between client components
 // ---------------------------------------------------------------------------
 
@@ -305,3 +437,17 @@ export function ipToCidr24(ip: string | null | undefined): string | null {
   if (!m) return null;
   return `${m[1]}.${m[2]}.${m[3]}.0/24`;
 }
+
+// ---------------------------------------------------------------------------
+// Simulator
+// ---------------------------------------------------------------------------
+
+export const simulateApi = {
+  create: (body: SimulationRequest) =>
+    request<SimulationResponse>("/api/v1/simulate", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  get: (id: string) =>
+    request<SimulationResponse>(`/api/v1/simulate/${encodeURIComponent(id)}`),
+};

@@ -1,0 +1,156 @@
+"""SLM model manager.
+
+On startup we attempt to download and load a small pre-quantised ONNX model
+from the HuggingFace Hub.  If the network is unreachable, the runtime is
+missing, or the model ID is invalid we transparently fall back to a
+deterministic rule-based stub classifier that works entirely offline.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import time
+from typing import Optional, Union
+
+from .verdict import Verdict
+
+logger = logging.getLogger(__name__)
+
+# Known bad structural hashes — populated from a threat-intel feed in
+# production.  Here we keep a tiny static set so the stub is deterministic.
+_KNOWN_BAD_HASHES: set[str] = {
+    "a" * 64,
+    "b" * 64,
+}
+
+# Default model — DistilBERT SST-2 ONNX (~66 MB).  It is *not* security-
+# trained; it exists only to exercise the inference plumbing.  The stub
+# classifier is the reliable production fallback.
+_HF_MODEL_ID = os.getenv("SLM_MODEL_ID", "distilbert-base-uncased-finetuned-sst-2-english")
+
+
+class _StubClassifier:
+    """Deterministic, explainable, offline classifier.
+
+    Heuristics mirror the signals a real distilled security SLM would
+    learn: package freshness, destination reputation, syscall patterns,
+    and structural hash reputation.
+    """
+
+    def classify(self, features: dict) -> Verdict:
+        t0 = time.perf_counter()
+        score = 0.0
+
+        # 1. Freshness — younger packages are riskier.
+        freshness = features.get("freshness_days", 999)
+        if freshness < 1:
+            score += 0.45
+        elif freshness < 7:
+            score += 0.25
+        elif freshness < 30:
+            score += 0.10
+
+        # 2. Destination class — metadata / IMDS is high-value target.
+        dst_class = features.get("dst_class", "unknown")
+        if dst_class in ("metadata", "imds", "169.254.169.254"):
+            score += 0.30
+        elif dst_class in ("private", "internal", "loopback"):
+            score += 0.16
+
+        # 3. Syscall trigram — connect paired with exec/write/send is suspicious.
+        trigram = features.get("syscall_trigram", "")
+        if "connect" in trigram:
+            if any(bad in trigram for bad in ("exec", "spawn", "write", "send")):
+                score += 0.25
+
+        # 4. Structural hash — exact match against known-bad list.
+        struct_hash = features.get("struct_hash", "")
+        if struct_hash in _KNOWN_BAD_HASHES:
+            score += 0.50
+
+        score = round(min(1.0, score), 4)
+
+        if score >= 0.50:
+            label = "SUSPICIOUS"
+        elif score < 0.25:
+            label = "BENIGN"
+        else:
+            label = "UNCERTAIN"
+
+        latency_ms = round((time.perf_counter() - t0) * 1000, 3)
+        return Verdict(score=score, label=label, latency_ms=latency_ms)
+
+
+class _OnnxClassifier:
+    """ONNX Runtime classifier loaded via optimum."""
+
+    def __init__(self, model_id: str) -> None:
+        # Lazy imports so that missing torch / transformers / optimum
+        # throws *inside* this constructor and is caught by ModelManager.
+        from optimum.onnxruntime import ORTModelForSequenceClassification
+        from transformers import AutoTokenizer
+        import torch  # noqa: F401 — ensures runtime is present
+
+        self.tokenizer = AutoTokenizer.from_pretrained(model_id)
+        self.model = ORTModelForSequenceClassification.from_pretrained(model_id)
+        logger.info("loaded ONNX model %s", model_id)
+
+    def classify(self, features: dict) -> Verdict:
+        import torch
+
+        t0 = time.perf_counter()
+
+        prompt = (
+            f"freshness_days={features.get('freshness_days', 0)} "
+            f"struct_hash={features.get('struct_hash', '')} "
+            f"dst_class={features.get('dst_class', 'unknown')} "
+            f"syscall_trigram={features.get('syscall_trigram', '')}"
+        )
+
+        inputs = self.tokenizer(prompt, return_tensors="pt", truncation=True, max_length=128)
+        with torch.no_grad():
+            outputs = self.model(**inputs)
+
+        logits = outputs.logits[0]
+        probs = torch.softmax(logits, dim=0)
+        # Map index 1 (POSITIVE / higher logit) to suspicious.
+        score = float(probs[1])
+        label = "SUSPICIOUS" if score > 0.5 else "BENIGN"
+
+        latency_ms = round((time.perf_counter() - t0) * 1000, 3)
+        return Verdict(score=score, label=label, latency_ms=latency_ms)
+
+
+class ModelManager:
+    """Singleton-ish model manager with transparent fallback."""
+
+    def __init__(self) -> None:
+        self._classifier: Optional[Union[_OnnxClassifier, _StubClassifier]] = None
+        self._load_error: Optional[Exception] = None
+
+    def _load(self) -> Union[_OnnxClassifier, _StubClassifier]:
+        if self._classifier is not None:
+            return self._classifier
+
+        try:
+            classifier = _OnnxClassifier(_HF_MODEL_ID)
+            self._classifier = classifier
+            logger.info("using ONNX classifier for model %s", _HF_MODEL_ID)
+            return classifier
+        except Exception as exc:
+            self._load_error = exc
+            logger.warning(
+                "ONNX model load failed (%s); falling back to deterministic stub classifier",
+                exc,
+            )
+            self._classifier = _StubClassifier()
+            return self._classifier
+
+    def classify(self, features: dict) -> Verdict:
+        return self._load().classify(features)
+
+    @property
+    def using_stub(self) -> bool:
+        """Exposed for healthz / metrics."""
+        self._load()
+        return isinstance(self._classifier, _StubClassifier)

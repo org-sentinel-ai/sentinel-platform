@@ -180,6 +180,11 @@ func (w *Watcher) applyFile(ctx context.Context, path string) {
 		w.log.WithError(err).WithField("path", path).Error("policy validation failed")
 		return
 	}
+	// CRD precedence: if a CRD controller owns this name, skip.
+	if source, err := w.store.GetSource(ctx, p.Metadata.Name); err == nil && source == "system:crd-controller" {
+		w.log.WithField("name", p.Metadata.Name).Info("skipping fs policy, CRD takes precedence")
+		return
+	}
 	if err := w.store.Upsert(ctx, p, "system:fs-watch"); err != nil {
 		w.log.WithError(err).WithField("path", path).Error("policy upsert failed")
 		return

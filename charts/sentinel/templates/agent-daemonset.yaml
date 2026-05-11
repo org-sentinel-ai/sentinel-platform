@@ -16,6 +16,10 @@ spec:
         app.kubernetes.io/name: {{ include "sentinel.name" . }}
         app.kubernetes.io/component: agent
     spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       hostPID: {{ .Values.agent.hostPID }}
       hostNetwork: false
       containers:
@@ -41,9 +45,12 @@ spec:
                 # SYS_PTRACE — required for attaching uprobes and for
                 # reading /proc/<pid>/mem (CPython frame walker).
                 - SYS_PTRACE
-                # NET_ADMIN — required for XDP and some network BPF
-                # program types.
+                # NET_ADMIN — required for XDP attach and some network
+                # BPF program types.
                 - NET_ADMIN
+                # NET_RAW — required for XDP packet capture and raw
+                # socket operations used by the ingress filter.
+                - NET_RAW
           env:
             - name: NODE_NAME
               valueFrom:
@@ -63,6 +70,9 @@ spec:
               value: {{ .Values.agent.enforcement.enabled | default false | quote }}
             - name: SENTINEL_ENFORCEMENT_MODE
               value: {{ .Values.agent.enforcement.mode | default "shadow" | quote }}
+            {{- with .Values.agent.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           resources:
             {{- toYaml .Values.agent.resources | nindent 12 }}
           volumeMounts:
@@ -92,6 +102,9 @@ spec:
             - name: host-tmp
               mountPath: /tmp
               readOnly: true
+            {{- with .Values.agent.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: debugfs
           hostPath:
@@ -108,6 +121,9 @@ spec:
         - name: host-tmp
           hostPath:
             path: /tmp
+        {{- with .Values.agent.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       tolerations:
         # Allow scheduling on control-plane nodes for kind/minikube dev clusters
         - key: node-role.kubernetes.io/control-plane

@@ -13,7 +13,9 @@ import (
 
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/capabilities"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/deptree"
+	"github.com/sentinel-ai/sentinel/ast-engine/internal/parsers"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/registry"
+	"github.com/sentinel-ai/sentinel/ast-engine/internal/sir"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/typosquat"
 )
 
@@ -84,6 +86,110 @@ func main() {
 			"candidate":   name,
 			"ecosystem":   eco,
 			"suggestions": suggestions,
+		})
+	})
+
+	// POST /v1/sir/build — construct a Sentinel-IR graph from lockfile + source tree.
+	mux.HandleFunc("/v1/sir/build", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Ecosystem       string `json:"ecosystem"`
+			Name            string `json:"name"`
+			Version         string `json:"version"`
+			SourceDir       string `json:"source_dir,omitempty"`
+			LockfileName    string `json:"lockfile_name,omitempty"`
+			LockfileContent []byte `json:"lockfile_content,omitempty"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON", http.StatusBadRequest)
+			return
+		}
+		if req.Ecosystem == "" || req.Name == "" || req.Version == "" {
+			http.Error(w, "ecosystem, name, version required", http.StatusBadRequest)
+			return
+		}
+		node := deptree.Node{
+			Ecosystem: deptree.Ecosystem(req.Ecosystem),
+			Name:      req.Name,
+			Version:   req.Version,
+		}
+		dir := req.SourceDir
+		if dir == "" {
+			ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+			defer cancel()
+			var err error
+			dir, err = fetcher.Fetch(ctx, node)
+			if err != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+				return
+			}
+		}
+		var tree *deptree.DepTree
+		if req.LockfileName != "" && len(req.LockfileContent) > 0 {
+			var err error
+			tree, err = parsers.ParseByFilename(req.LockfileName, req.LockfileContent)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+		}
+		builder := sir.NewBuilder()
+		graph, err := builder.Build(node, dir, tree)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, graph)
+	})
+
+	// GET /v1/sir/capabilities — backwards-compatible capability extraction via SIR.
+	mux.HandleFunc("/v1/sir/capabilities", func(w http.ResponseWriter, r *http.Request) {
+		eco := r.URL.Query().Get("ecosystem")
+		name := r.URL.Query().Get("name")
+		version := r.URL.Query().Get("version")
+		if eco == "" || name == "" || version == "" {
+			http.Error(w, "ecosystem, name, version required", http.StatusBadRequest)
+			return
+		}
+		node := deptree.Node{
+			Ecosystem: deptree.Ecosystem(eco),
+			Name:      name,
+			Version:   version,
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+		defer cancel()
+		dir, err := fetcher.Fetch(ctx, node)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		builder := sir.NewBuilder()
+		graph, err := builder.Build(node, dir, nil)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		idx := sir.NewIndex(graph)
+		capIDs := idx.Capabilities(builder.PackageNodeID())
+		capSet := make(capabilities.CapabilitySet)
+		for _, id := range capIDs {
+			for _, n := range graph.Nodes {
+				if n.ID == id {
+					if c, ok := n.Properties["capability"].(string); ok {
+						capSet[capabilities.Capability(c)] = true
+					}
+					break
+				}
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"capabilities": capSet.Sorted(),
+			"scanned_at":   time.Now().UTC().Format(time.RFC3339),
+			"source":       fmt.Sprintf("%s:%s:%s", eco, name, version),
+			"cache_dir":    dir,
 		})
 	})
 

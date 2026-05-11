@@ -17,6 +17,11 @@ spec:
         app.kubernetes.io/name: {{ include "sentinel.name" . }}
         app.kubernetes.io/component: control-plane
     spec:
+      serviceAccountName: {{ include "sentinel.fullname" . }}-control-plane
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: control-plane
           image: "{{ .Values.controlPlane.image.repository }}:{{ .Values.controlPlane.image.tag }}"
@@ -35,8 +40,23 @@ spec:
               value: "0.0.0.0:{{ .Values.controlPlane.service.httpPort }}"
             - name: SENTINEL_SLACK_WEBHOOK_URL
               value: {{ .Values.controlPlane.slackWebhookURL | quote }}
+            - name: ENABLE_CRD_CONTROLLER
+              value: {{ .Values.controlPlane.crdController.enabled | default "false" | quote }}
+            - name: CLICKHOUSE_ADDR
+              value: {{ .Values.controlPlane.clickhouse.addr | default "" | quote }}
+            - name: SENTINEL_SAAS_URL
+              value: {{ .Values.controlPlane.saasURL | default "" | quote }}
+            - name: SENTINEL_MTLS_ENABLED
+              value: {{ .Values.controlPlane.mtls.enabled | default "false" | quote }}
+            {{- with .Values.controlPlane.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           resources:
             {{- toYaml .Values.controlPlane.resources | nindent 12 }}
+          volumeMounts:
+            {{- with .Values.controlPlane.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           livenessProbe:
             httpGet:
               path: /health
@@ -49,3 +69,7 @@ spec:
               port: http
             initialDelaySeconds: 5
             periodSeconds: 5
+      volumes:
+        {{- with .Values.controlPlane.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}

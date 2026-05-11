@@ -14,9 +14,14 @@ from typing import Any, Dict, Optional, Tuple
 
 from pydantic import ValidationError
 
-from .models import ForensicsResponse, PostMortem, SafePinPatch, SlackBlock, SlackCard
+from .models import ForensicsResponse, GeminiVerification, PostMortem, SafePinPatch, SlackBlock, SlackCard
 from .cost import CostTracker
 from .audit import AuditLog
+
+try:
+    import google.generativeai as genai
+except Exception:
+    genai = None
 
 log = logging.getLogger(__name__)
 
@@ -130,6 +135,87 @@ FEW_SHOT_ASSISTANT = json.dumps({
 })
 
 
+class GeminiClient:
+    """Optional Gemini Pro cross-check for CRITICAL incidents."""
+
+    def __init__(self, api_key: Optional[str] = None):
+        self.api_key = api_key or os.environ.get("GEMINI_API_KEY")
+        self._model = None
+        if not self.api_key:
+            log.info("GEMINI_API_KEY not set; Gemini cross-check disabled")
+            return
+        if genai is None:
+            log.warning("google-generativeai not installed; Gemini unavailable")
+            return
+        try:
+            genai.configure(api_key=self.api_key)
+            self._model = genai.GenerativeModel("gemini-1.5-pro")
+        except Exception as e:
+            log.warning("Gemini init failed: %s", e)
+
+    @property
+    def enabled(self) -> bool:
+        return self._model is not None
+
+    def verify(self, post_mortem: PostMortem, envelope: Dict[str, Any]) -> GeminiVerification:
+        if self._model is None:
+            return GeminiVerification(
+                agrees_with_root_cause=False,
+                agrees_with_severity=False,
+                additional_observations="Gemini cross-check disabled",
+                severity="UNKNOWN",
+            )
+        prompt = self._build_prompt(post_mortem, envelope)
+        try:
+            resp = self._model.generate_content(prompt)
+            text = resp.text
+        except Exception as e:
+            log.error("Gemini call failed: %s", e)
+            return GeminiVerification(
+                agrees_with_root_cause=False,
+                agrees_with_severity=False,
+                additional_observations=f"Gemini error: {e}",
+                severity="UNKNOWN",
+            )
+        return self._parse_verification(text)
+
+    @staticmethod
+    def _build_prompt(post_mortem: PostMortem, envelope: Dict[str, Any]) -> str:
+        return (
+            "You are a forensic verification assistant.\n"
+            "Review the following anonymised alert envelope and post-mortem analysis.\n"
+            "Answer three questions:\n"
+            "1. Do you agree with the root cause?\n"
+            "2. Do you agree with the severity?\n"
+            "3. Any additional observations?\n\n"
+            "Return STRICT JSON with keys: agrees_with_root_cause (bool), "
+            "agrees_with_severity (bool), additional_observations (string), severity (string).\n\n"
+            f"Alert envelope:\n{json.dumps(envelope, indent=2)}\n\n"
+            f"Post-mortem:\n"
+            f"Executive summary: {post_mortem.executive_summary}\n"
+            f"Root cause: {post_mortem.root_cause}\n"
+            f"Remediation: {post_mortem.remediation}\n"
+        )
+
+    @staticmethod
+    def _parse_verification(text: str) -> GeminiVerification:
+        cleaned = text.strip()
+        if cleaned.startswith("```"):
+            cleaned = cleaned.split("\n", 1)[1] if "\n" in cleaned else cleaned
+            cleaned = cleaned.rsplit("```", 1)[0]
+        try:
+            data = json.loads(cleaned)
+            return GeminiVerification.model_validate(data)
+        except Exception as e:
+            log.warning("Gemini verification parse failed: %s", e)
+            return GeminiVerification(
+                agrees_with_root_cause=False,
+                agrees_with_severity=False,
+                additional_observations=f"Parse error: {e}",
+                severity="UNKNOWN",
+            )
+
+
 class ForensicsLLM:
     """High-level driver for Claude calls with caching, retry, and cost cap."""
 
@@ -145,6 +231,7 @@ class ForensicsLLM:
         self.api_key = api_key or os.environ.get("ANTHROPIC_API_KEY")
         self.cost = cost or CostTracker()
         self.audit = audit or AuditLog()
+        self._gemini = GeminiClient()
         self._client = None
         if self.api_key:
             try:
@@ -152,6 +239,18 @@ class ForensicsLLM:
                 self._client = anthropic.Anthropic(api_key=self.api_key)
             except Exception as e:
                 log.warning("anthropic SDK init failed; falling back to template: %s", e)
+
+    # ------------------------------------------------------------------
+    def cross_check_claude_result(self, claude_post_mortem: PostMortem, envelope: Dict[str, Any]) -> GeminiVerification:
+        """Run Gemini verification against a Claude-produced post-mortem."""
+        if not self._gemini.enabled:
+            return GeminiVerification(
+                agrees_with_root_cause=False,
+                agrees_with_severity=False,
+                additional_observations="Gemini cross-check disabled",
+                severity="UNKNOWN",
+            )
+        return self._gemini.verify(claude_post_mortem, envelope)
 
     # ------------------------------------------------------------------
     def analyse(self, *, tenant_id: str, anonymised_envelope: Dict[str, Any]) -> ForensicsResponse:
@@ -196,6 +295,15 @@ class ForensicsLLM:
 
             try:
                 parsed = self._parse_and_validate(resp_text)
+                sev = (parsed.slack_card.severity or "").upper()
+                if sev == "CRITICAL" and self._gemini.enabled:
+                    pm = PostMortem(
+                        executive_summary=parsed.post_mortem_md,
+                        timeline=[],
+                        root_cause="See post_mortem_md",
+                        remediation="See post_mortem_md",
+                    )
+                    parsed.cross_check = self.cross_check_claude_result(pm, anonymised_envelope)
                 return parsed
             except ValidationError as ve:
                 last_error = str(ve)

@@ -25,6 +25,10 @@ use tokio::sync::Mutex;
 use tracing::{debug, error, info, warn};
 
 pub mod events;
+pub mod golang;
+pub mod jvm;
+pub mod jvm_agent;
+pub mod native;
 pub mod nodejs;
 pub mod perf_map; // re-export of the perf-map helpers used in tests
 pub mod pod_context;
@@ -32,7 +36,9 @@ pub mod policy;
 pub mod policy_map;
 pub mod python;
 pub mod runtime_detect;
+pub mod slm;
 pub mod telemetry;
+pub mod xdp;
 
 // Legacy module name — keep the old path available so any out-of-tree
 // callers depending on `agent::proc` keep compiling.  New code should
@@ -43,7 +49,7 @@ pub mod proc {
 
 use crate::events::ConnectEvent;
 use crate::pod_context::PodContextCache;
-use crate::policy_map::PolicyMap;
+use crate::policy_map::{EnforceVerdict, PolicyMap};
 use crate::telemetry::{EventBuilder, TelemetryPipeline};
 
 /// AgentConfig drives the behaviour of the node-local daemon.
@@ -55,8 +61,17 @@ pub struct AgentConfig {
     pub enable_blocking: bool,
     pub enable_python_uprobes: bool,
     pub enable_nodejs_uprobes: bool,
+    pub enable_jvm_uprobes: bool,
+    pub enable_go_uprobes: bool,
+    pub enable_native_uprobes: bool,
     /// "shadow" = audit-only verdicts; "enforce" = real -EPERM / SIGKILL.
     pub enforcement_mode: EnforcementMode,
+    /// Opt-in XDP attach (requires privileged NIC access).
+    pub enable_xdp: bool,
+    /// Network interface to attach the XDP program to.
+    pub xdp_interface: String,
+    /// HTTP endpoint of the Tier-1 SLM inference service.
+    pub slm_url: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,7 +96,13 @@ impl Default for AgentConfig {
             enable_blocking: false,
             enable_python_uprobes: true,
             enable_nodejs_uprobes: true,
+            enable_jvm_uprobes: true,
+            enable_go_uprobes: true,
+            enable_native_uprobes: true,
             enforcement_mode: EnforcementMode::Shadow,
+            enable_xdp: false,
+            xdp_interface: "eth0".into(),
+            slm_url: std::env::var("SLM_URL").unwrap_or_else(|_| "http://localhost:8084".into()),
         }
     }
 }
@@ -99,7 +120,9 @@ pub struct SentinelAgent {
     pipeline: TelemetryPipeline,
     pod_cache: PodContextCache,
     policy_map: PolicyMap,
+    slm_client: Option<slm::SlmClient>,
     caps: EnforcementCapabilities,
+    xdp_manager: Option<xdp::XdpManager>,
     #[cfg(target_os = "linux")]
     ebpf: Arc<Mutex<aya::Ebpf>>,
 }
@@ -111,16 +134,23 @@ impl SentinelAgent {
         let pipeline = TelemetryPipeline::new(&config.control_plane_endpoint).await?;
         let pod_cache = PodContextCache::new();
         let policy_map = PolicyMap::new();
+        let slm_client = if config.slm_url.is_empty() {
+            None
+        } else {
+            Some(slm::SlmClient::new(&config.slm_url))
+        };
 
         #[cfg(target_os = "linux")]
         {
-            let (ebpf, caps) = load_and_attach(&config).await?;
+            let (ebpf, caps, xdp_manager) = load_and_attach(&config).await?;
             Ok(Self {
                 config,
                 pipeline,
                 pod_cache,
                 policy_map,
+                slm_client,
                 caps,
+                xdp_manager,
                 ebpf: Arc::new(Mutex::new(ebpf)),
             })
         }
@@ -132,7 +162,9 @@ impl SentinelAgent {
                 pipeline,
                 pod_cache,
                 policy_map,
+                slm_client,
                 caps: EnforcementCapabilities::default(),
+                xdp_manager: None,
             })
         }
     }
@@ -166,13 +198,36 @@ impl SentinelAgent {
                 });
             }
 
+            // JVM: discover and parse perf-maps.
+            if self.config.enable_jvm_uprobes {
+                tokio::spawn(async move {
+                    refresh_jvm_perf_maps_loop().await;
+                });
+            }
+
+            // Go: discover and parse perf-maps / symbol tables.
+            if self.config.enable_go_uprobes {
+                tokio::spawn(async move {
+                    refresh_go_perf_maps_loop().await;
+                });
+            }
+
+            // Native: discover native PIDs for frame-pointer / symbol attribution.
+            if self.config.enable_native_uprobes {
+                tokio::spawn(async move {
+                    refresh_native_maps_loop().await;
+                });
+            }
+
             let ebpf = self.ebpf.clone();
             let mut pipeline = self.pipeline.clone();
             let pod_cache = self.pod_cache.clone();
+            let policy_map = self.policy_map.clone();
+            let slm_client = self.slm_client.clone();
             let node_name = self.config.node_name.clone();
             let cluster_name = self.config.cluster_name.clone();
             tokio::spawn(async move {
-                consume_ringbuf(ebpf, &mut pipeline, pod_cache, &node_name, &cluster_name).await;
+                consume_ringbuf(ebpf, &mut pipeline, pod_cache, policy_map, slm_client, &node_name, &cluster_name).await;
             });
         }
 
@@ -197,7 +252,7 @@ impl SentinelAgent {
 #[cfg(target_os = "linux")]
 async fn load_and_attach(
     config: &AgentConfig,
-) -> anyhow::Result<(aya::Ebpf, EnforcementCapabilities)> {
+) -> anyhow::Result<(aya::Ebpf, EnforcementCapabilities, Option<xdp::XdpManager>)> {
     use aya::programs::{KProbe, TracePoint};
     use aya::{include_bytes_aligned, Ebpf};
 
@@ -259,7 +314,24 @@ async fn load_and_attach(
     // knows whether the kprobe-fallback path is live.
     publish_agent_config(&mut ebpf, &caps, config)?;
 
-    Ok((ebpf, caps))
+    // --- XDP (optional, opt-in) ---------------------------------------
+    let xdp_manager = if config.enable_xdp {
+        match xdp::XdpManager::new(&mut ebpf, &config.xdp_interface) {
+            Ok(mgr) => {
+                info!(iface = %config.xdp_interface, "XDP ingress enforcement active");
+                Some(mgr)
+            }
+            Err(e) => {
+                warn!(error = %e, iface = %config.xdp_interface, "failed to attach XDP program");
+                None
+            }
+        }
+    } else {
+        debug!("XDP disabled by config");
+        None
+    };
+
+    Ok((ebpf, caps, xdp_manager))
 }
 
 #[cfg(target_os = "linux")]
@@ -368,6 +440,48 @@ async fn refresh_node_perf_maps_loop() {
 }
 
 // =====================================================================
+// JVM: keep perf-maps fresh and attempt JVMTI attach.
+// =====================================================================
+
+async fn refresh_jvm_perf_maps_loop() {
+    loop {
+        let pids = jvm::discover_jvm_pids();
+        debug!(jvm_pids = pids.len(), "scanned for java processes");
+        #[cfg(target_os = "linux")]
+        {
+            jvm_agent::attach_all(&pids);
+        }
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+}
+
+// =====================================================================
+// Go: keep perf-maps fresh.  No BPF attach needed for the userspace
+// half — the existing kprobe handles the syscall and userspace
+// correlates by pid/IP.
+// =====================================================================
+
+async fn refresh_go_perf_maps_loop() {
+    loop {
+        let pids = golang::discover_go_pids();
+        debug!(go_pids = pids.len(), "scanned for go processes");
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+}
+
+// =====================================================================
+// Native: keep native PID set fresh for frame-pointer / symbol attribution.
+// =====================================================================
+
+async fn refresh_native_maps_loop() {
+    loop {
+        let pids = native::discover_native_pids();
+        debug!(native_pids = pids.len(), "scanned for native processes");
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+}
+
+// =====================================================================
 // Ringbuf consumer.
 // =====================================================================
 
@@ -376,6 +490,8 @@ async fn consume_ringbuf(
     ebpf: Arc<Mutex<aya::Ebpf>>,
     pipeline: &mut TelemetryPipeline,
     pod_cache: PodContextCache,
+    policy_map: PolicyMap,
+    slm_client: Option<slm::SlmClient>,
     node_name: &str,
     cluster_name: &str,
 ) {
@@ -403,7 +519,7 @@ async fn consume_ringbuf(
             // Safety: BPF only writes ConnectEvent structs into this ringbuf.
             let evt: ConnectEvent =
                 unsafe { core::ptr::read_unaligned(item.as_ptr() as *const ConnectEvent) };
-            process_event(evt, pipeline, &pod_cache, node_name, cluster_name).await;
+            process_event(evt, pipeline, &pod_cache, &policy_map, slm_client.as_ref(), node_name, cluster_name).await;
         } else {
             tokio::task::yield_now().await;
         }
@@ -415,6 +531,8 @@ async fn consume_ringbuf(
 async fn consume_ringbuf(
     _pipeline: &mut TelemetryPipeline,
     _pod_cache: PodContextCache,
+    _policy_map: PolicyMap,
+    _slm_client: Option<slm::SlmClient>,
     _node_name: &str,
     _cluster_name: &str,
 ) {
@@ -424,9 +542,11 @@ async fn consume_ringbuf(
 /// Shared event-processing core, factored out so unit tests and the
 /// non-Linux fallback can drive it with synthetic events.
 pub async fn process_event(
-    event: ConnectEvent,
+    mut event: ConnectEvent,
     pipeline: &mut TelemetryPipeline,
     pod_cache: &PodContextCache,
+    policy_map: &PolicyMap,
+    slm_client: Option<&slm::SlmClient>,
     node_name: &str,
     cluster_name: &str,
 ) {
@@ -451,7 +571,7 @@ pub async fn process_event(
         .pid(event.pid as i64)
         .tid(event.tgid as i64)
         .syscall_name("tcp_connect")
-        .dst_ip(dst_ip_str)
+        .dst_ip(dst_ip_str.clone())
         .dst_port(dst_port_host as i32)
         .protocol("tcp")
         .capability("NETWORK_EGRESS")
@@ -468,7 +588,7 @@ pub async fn process_event(
         }
     }
 
-    // Per-runtime attribution — try Python first, then Node.
+    // Per-runtime attribution — try Python, Node, Go, JVM, then native.
     if let Some(frame) = python::resolve_frame(event.tgid, 0) {
         builder = builder
             .language("python")
@@ -482,8 +602,75 @@ pub async fn process_event(
                 .package_name(&frame.package_name)
                 .function_name(&frame.function)
                 .file_name(&frame.filename);
+        } else if let Some(frame) = golang::resolve_frame(event.tgid, event.user_ip) {
+            builder = builder
+                .language("go")
+                .package_name(&golang::extract_go_package(&frame.function).unwrap_or_default())
+                .function_name(&frame.function)
+                .file_name(&frame.binary_path);
+        } else if let Some(frame) = jvm::resolve_frame(event.tgid, event.user_ip) {
+            builder = builder
+                .language("jvm")
+                .package_name(&frame.package_name)
+                .function_name(&frame.method_name)
+                .file_name(&frame.jar_path);
+        } else if let Some(frame) = native::resolve_frame(event.tgid, event.user_ip) {
+            builder = builder
+                .language("native")
+                .package_name(&frame.build_id)
+                .function_name(&frame.function_name)
+                .file_name(&frame.binary_path);
         }
     }
+
+    // -----------------------------------------------------------------
+    // Tier-1 SLM advisory classification (fail-open).
+    // -----------------------------------------------------------------
+    let mut slm_score = 0.0f64;
+    if let Some(client) = slm_client {
+        let features = slm::SlmFeatures {
+            freshness_days: 0, // TODO: derived from package metadata when AST engine feeds it
+            struct_hash: String::new(),
+            dst_class: slm::dst_class_from_ip(&dst_ip_str),
+            syscall_trigram: "tcp-connect".to_string(),
+        };
+        match client.classify(&features).await {
+            Ok(verdict) => {
+                slm_score = verdict.score;
+                info!(
+                    score = verdict.score,
+                    label = %verdict.label,
+                    latency_ms = verdict.latency_ms,
+                    "slm advisory verdict"
+                );
+            }
+            Err(e) => {
+                warn!(error = %e, "slm classification failed — failing open");
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Policy evaluation (deterministic gate).
+    // -----------------------------------------------------------------
+    let dst_ip_addr: std::net::Ipv4Addr = match dst_ip_str.parse() {
+        Ok(ip) => ip,
+        Err(_) => std::net::Ipv4Addr::new(0, 0, 0, 0),
+    };
+    let policy_verdict = policy_map.evaluate(event.tgid, dst_ip_addr, dst_port_host);
+
+    // PRD: SLM is advisory only.  If score > 0.9 AND a deterministic
+    // policy already says DENY, we escalate the enforcement_action.
+    // Pure ML inference never gates a block on its own.
+    if slm_score > 0.9 && policy_verdict == EnforceVerdict::Deny {
+        event.enforcement_action = EnforceVerdict::Deny as u8;
+        info!(
+            score = slm_score,
+            "slm advisory escalation: setting enforcement_action = DENY"
+        );
+    }
+
+    builder = builder.enforcement_action(event.enforcement_action);
 
     let evt = builder.build();
     if let Err(e) = pipeline.submit_event(evt).await {

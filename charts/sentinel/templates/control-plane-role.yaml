@@ -1,0 +1,14 @@
+{{- if .Values.controlPlane.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "sentinel.fullname" . }}-control-plane
+  labels:
+    app.kubernetes.io/name: {{ include "sentinel.name" . }}
+    app.kubernetes.io/component: control-plane
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["sentinel-mtls-ca"]
+    verbs: ["get", "create", "update", "patch"]
+{{- end }}

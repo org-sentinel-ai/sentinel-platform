@@ -1,7 +1,8 @@
 .PHONY: all dev dev-up dev-down proto build test lint clean kind-up kind-down helm-install \
         trigger-imds-ssrf trigger-event-stream trigger-xz-staged trigger-lottie-cdn \
         trigger-reverse-shell trigger-credential-exfil corpus-all \
-        ast-test safe-pin-test forensics-test docs-build docs-dev
+        ast-test safe-pin-test forensics-test slm-test docs-build docs-dev \
+        build-saas test-saas
 
 all: proto build
 
@@ -13,6 +14,7 @@ dev: dev-up proto build
 	@echo "    Dashboard:  http://localhost:3000"
 	@echo "    Control Plane gRPC: localhost:50051"
 	@echo "    Control Plane REST: http://localhost:8080"
+	@echo "    SaaS CP REST:       http://localhost:8083"
 	@echo "    Postgres:   localhost:5432"
 
 dev-up:
@@ -42,7 +44,7 @@ proto-rust:
 # ---------------------------------------------------------------------------
 # Build
 # ---------------------------------------------------------------------------
-build: build-agent build-control-plane build-dashboard
+build: build-agent build-control-plane build-dashboard build-saas
 
 build-agent:
 	@echo "==> Building Rust eBPF agent..."
@@ -58,10 +60,18 @@ build-dashboard:
 	@echo "==> Building Next.js dashboard..."
 	cd dashboard && pnpm build
 
+build-saas:
+	@echo "==> Building SaaS control plane..."
+	cd saas-control-plane && go build -o bin/server ./cmd/server
+
+build-slm:
+	@echo "==> Building Tier-1 SLM service image..."
+	cd slm-service && docker build -t sentinel-slm .
+
 # ---------------------------------------------------------------------------
 # Test
 # ---------------------------------------------------------------------------
-test: test-agent test-control-plane test-dashboard
+test: test-agent test-control-plane test-dashboard test-saas
 
 test-agent:
 	cd agent && cargo test
@@ -71,6 +81,9 @@ test-control-plane:
 
 test-dashboard:
 	cd dashboard && pnpm test
+
+test-saas:
+	cd saas-control-plane && go test ./...
 
 # ---------------------------------------------------------------------------
 # Lint
@@ -177,6 +190,9 @@ safe-pin-test:
 
 forensics-test:
 	cd forensics && pytest
+
+slm-test:
+	cd slm-service && pytest
 
 # ---------------------------------------------------------------------------
 # Docs site

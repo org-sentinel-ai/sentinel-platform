@@ -29,6 +29,16 @@ struct Args {
     /// `--enable-blocking=false` and leaving the policy intact.
     #[arg(long, env = "SENTINEL_ENABLE_BLOCKING", default_value_t = false)]
     enable_blocking: bool,
+
+    /// Enable XDP ingress filtering (requires CAP_NET_ADMIN + privileged
+    /// NIC access).  Default is off because XDP needs a physical or
+    /// SR-IOV interface; veth pairs in containerised nodes often fail.
+    #[arg(long, env = "SENTINEL_ENABLE_XDP", default_value_t = false)]
+    enable_xdp: bool,
+
+    /// Network interface to attach the XDP program to.
+    #[arg(long, env = "SENTINEL_XDP_INTERFACE", default_value = "eth0")]
+    xdp_interface: String,
 }
 
 #[tokio::main]
@@ -53,6 +63,8 @@ async fn main() -> anyhow::Result<()> {
         control_plane_endpoint: args.control_plane_endpoint,
         enable_blocking: args.enable_blocking,
         enforcement_mode: mode,
+        enable_xdp: args.enable_xdp,
+        xdp_interface: args.xdp_interface,
         ..Default::default()
     };
 

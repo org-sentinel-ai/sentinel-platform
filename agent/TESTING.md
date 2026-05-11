@@ -19,6 +19,8 @@ them is on a target kernel.
 | Python interpreter detection (`is_python_binary`) | `src/python.rs` module tests | `python` / `python3` / `python3.11` accept; `bash` / `node` reject |
 | Policy enforcement map evaluation (the BPF-mirror logic) | `tests/policy_map_test.rs` + `src/policy_map.rs` module tests | IMDS deny, CIDR deny, longest-prefix wins, pid-scoped rule beats wildcard, revoke isolation, port wildcards |
 | Event struct ABI sizing | `src/events.rs` module test | Catches accidental layout drift between userspace and BPF |
+| JVM perf-map symbol parser + interval lookup | `tests/jvm_test.rs` + `src/jvm.rs` module tests | `class.method` splitting, descriptor stripping, package extraction, perf-map hit/miss, `is_java_binary` heuristic |
+| Native binary discovery + ELF parsing | `tests/native_test.rs` + `src/native.rs` module tests | `/proc` exclusion of Python / Node / Go / JVM, frame-pointer note parsing, symbol-table lookup (EXEC + PIE), build-id extraction |
 
 The full suite runs with:
 
@@ -102,17 +104,91 @@ kernel features.  Each item lists the **minimum kernel version** and
   frame pointers (Node was historically built without `-fno-omit-frame-pointer`)
   or libunwind, both of which need real-kernel and real-Node setup.
 
-### 6. `sched/sched_process_exit` tracepoint
+### 6. JVM perf-map → IP correlation
+
+- **Requires**: the target JVM started with the Sentinel JVMTI agent
+  (`-agentpath:/opt/sentinel/libsentinel_jvmti.so`) or with
+  async-profiler.  Otherwise `/tmp/perf-<pid>.map` is empty and
+  resolution returns `None`.
+- **Coverage**: `discover_jvm_pids` finds the process via `/proc`
+  heuristics (`comm`, `cmdline`, `exe`).  The userspace parser resolves
+  `user_ip` into `class_name`, `method_name`, and `package_name`.
+- **Why deferred**: the JVMTI agent must be loaded into a live JVM.
+  The `attach_all` stub currently logs intent but does not perform real
+  `jcmd` / `ptrace` injection.  Full validation requires a Linux host
+  with a running Java process and `CAP_SYS_PTRACE`.
+
+### 7. Go runtime attribution (`/tmp/perf-<pid>.map` + ELF symbol fallback)
+
+- **Requires**: Linux with `/proc/<pid>/maps` readable and optionally
+  `/tmp/perf-<pid>.map` if the binary was built with an exported symbol
+  table.
+- **Coverage**: `discover_go_pids` detects Go binaries via the
+  `.go.buildinfo` ELF section or `comm` heuristic.  `resolve_frame`
+  looks up the IP in the perf-map cache, then falls back to ELF
+  symbol-table resolution.  The first event after a Go `tcp_connect`
+  must include a non-empty `function` when symbols are available.
+- **Why deferred**: the BPF uprobe on `runtime.casgstatus` and the
+  `g->goid`/`g->stktopsp` reads are not yet implemented; userspace
+  resolution currently relies on `user_ip` from the kprobe path.
+
+### 8. `sched/sched_process_exit` tracepoint
 
 - **Coverage**: the BPF program calls `PYTHON_LAST_FRAME.remove(&tgid)`
   on every task exit.  Real-kernel test: spawn a Python process, kill
   it, verify the map entry is gone via `bpftool map dump`.
 
-### 7. `AUDIT_EVENTS` ringbuf
+### 9. `AUDIT_EVENTS` ringbuf
 
 - **Coverage**: when the LSM hook denies a connect we expect an
   `AuditEvent` to land on the audit ringbuf.  Validated on real kernel
   by hitting a deny-listed endpoint and reading the ringbuf userspace.
+
+### 10. Native frame-pointer unwinding + `/proc/<pid>/maps` symbol resolution
+
+- **Requires**: Linux with `CAP_SYS_PTRACE` (for `ptrace` attach / `process_vm_readv`).
+- **Coverage**: `resolve_frame` for a native PID with `user_ip != 0` returns a
+  `NativeFrameInfo` whose `binary_path` matches the mapped binary in
+  `/proc/<pid>/maps` and whose `function_name` is resolved from the ELF
+  `.symtab` or `.dynsym`.  When the binary has frame pointers (detected
+  via `.note.gnu.property`), the `rbp` chain is walked with
+  `ptrace(PTRACE_GETREGS)` + `process_vm_readv` up to 16 frames.
+- **How to run**: compile a small C binary with `-fno-omit-frame-pointer`,
+  start it, trigger a `tcp_connect`, and verify the agent event contains
+  the correct function name and binary path.
+- **Why we cannot unit-test**: `ptrace` and `process_vm_readv` require a
+  live, ptrace-able process.  The mock tests in `tests/native_test.rs`
+  validate ELF parsing but cannot exercise the actual memory reads.
+- **macOS note**: `resolve_frame` and `has_frame_pointers` compile as stubs
+  that return `None` / `false` on non-Linux hosts.
+
+### 11. XDP ingress filtering (`sentinel_xdp_ingress`)
+
+- **Requires**: Linux 5.2+ (when XDP redirect + `BPF_PROG_TYPE_XDP`
+  shipped), `CAP_NET_ADMIN` + `CAP_NET_RAW`, and a physical or
+  SR-IOV NIC (veth pairs typically reject XDP attach).
+- **Coverage**: packets from blocklisted source IPs/CIDRs are dropped
+  at the NIC driver layer before reaching the network stack.
+  `XDP_STATS` map tracks dropped vs passed counters.
+- **How to run**:
+  1. Build: `cargo xtask build-ebpf && cargo build --release`
+  2. Start agent with `--enable-xdp --xdp-interface eth0` (or the
+     relevant host interface).
+  3. Add a blocklist entry via the agent API or by manually writing
+     to the `IP_BLOCKLIST` LPM trie with `bpftool`.
+  4. Generate traffic from the blocked source IP and verify it does
+     not reach the host (e.g. `tcpdump` on the interface shows the
+     packets, but they never surface in `nftables` / `iptables`
+     counters).
+  5. Read stats: `bpftool map dump name XDP_STATS` should show
+     index 0 (dropped) incrementing.
+- **Why we cannot unit-test**: `Xdp::attach()` calls the `bpf()`
+  syscall with `BPF_PROG_LOAD` + `BPF_LINK_CREATE`; both require a
+  live kernel with a compatible NIC driver.
+- **macOS note**: the `XdpManager` compiles as a no-op stub on macOS.
+  The eBPF program itself is compiled into the same `agent` binary
+  that the kprobe/LSM programs share, so `cargo build` on macOS
+  succeeds without change.
 
 ---
 

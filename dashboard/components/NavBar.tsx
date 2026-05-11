@@ -2,17 +2,25 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useSession } from "next-auth/react";
 
 const LINKS: { href: string; label: string }[] = [
   { href: "/alerts", label: "Alerts" },
   { href: "/services", label: "Services" },
   { href: "/graph", label: "Graph" },
+  { href: "/simulator", label: "Simulator" },
+  { href: "/reports", label: "Reports" },
   { href: "/policies", label: "Policies" },
   { href: "/suppressions", label: "Suppressions" },
+  { href: "/billing", label: "Billing" },
 ];
 
 export function NavBar() {
   const pathname = usePathname() ?? "/";
+  const { data: session } = useSession();
+
+  const userName = session?.user?.name ?? "admin";
+  const userInitial = userName.charAt(0).toUpperCase();
 
   return (
     <nav className="border-b border-slate-800 bg-slate-900/50 backdrop-blur">
@@ -49,9 +57,9 @@ export function NavBar() {
             aria-hidden="true"
             className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-800 text-[10px] font-semibold uppercase tracking-wider text-slate-300"
           >
-            AD
+            {userInitial}
           </span>
-          <span aria-label="Signed in as admin">admin</span>
+          <span aria-label={`Signed in as ${userName}`}>{userName}</span>
         </div>
       </div>
     </nav>

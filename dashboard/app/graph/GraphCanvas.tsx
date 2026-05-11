@@ -65,6 +65,7 @@ export default function GraphCanvas() {
   const [blastFrom, setBlastFrom] = useState<string | null>(null);
   const [zoomLabel, setZoomLabel] = useState(1);
   const [fps, setFps] = useState(0);
+  const [layoutEngine, setLayoutEngine] = useState<"webgpu" | "d3" | null>(null);
 
   // Fetch graph from backend, OR synthesize one when seed is requested.
   const remoteQuery = useQuery<GraphPayload>({
@@ -109,6 +110,8 @@ export default function GraphCanvas() {
     const app = new Application();
     appRef.current = app;
 
+    const currentGraph = graph;
+
     (async () => {
       await app.init({
         background: 0x020617, // slate-950
@@ -148,7 +151,7 @@ export default function GraphCanvas() {
       const nodeSprites: Sprite[] = [];
       const labels: Text[] = [];
 
-      graph.nodes.forEach((n, i) => {
+      currentGraph.nodes.forEach((n, i) => {
         nodesById.set(n.id, n);
         const s = new Sprite(circleTexture);
         s.anchor.set(0.5);
@@ -184,8 +187,8 @@ export default function GraphCanvas() {
       });
 
       // ---- Initialize positions on a spiral so we have something to render
-      const positions = new Float32Array(graph.nodes.length * 2);
-      graph.nodes.forEach((_, i) => {
+      const positions = new Float32Array(currentGraph.nodes.length * 2);
+      currentGraph.nodes.forEach((_, i) => {
         positions[i * 2] = Math.cos(i * 0.5) * Math.sqrt(i) * 12;
         positions[i * 2 + 1] = Math.sin(i * 0.5) * Math.sqrt(i) * 12;
       });
@@ -194,26 +197,71 @@ export default function GraphCanvas() {
       let pulse = 0;
 
       // ---- Layout worker ----
-      let worker: Worker | null = null;
-      try {
-        worker = new Worker(
-          new URL("../../workers/layout.worker.ts", import.meta.url),
-          { type: "module" },
-        );
-        worker.onmessage = (e: MessageEvent) => {
+      let activeWorker: Worker | null = null;
+
+      function attachWorkerHandlers(w: Worker) {
+        w.onmessage = (e: MessageEvent) => {
           const m = e.data as { type: string; positions: Float32Array };
           if (m.type === "tick" && m.positions) {
             positions.set(m.positions);
+          } else if (m.type === "fallback") {
+            w.terminate();
+            if (!graph) return;
+            const d3w = new Worker(
+              new URL("../../workers/layout.worker.ts", import.meta.url),
+              { type: "module" },
+            );
+            activeWorker = d3w;
+            setLayoutEngine("d3");
+            attachWorkerHandlers(d3w);
+            d3w.postMessage({
+              type: "init",
+              nodes: currentGraph.nodes.map((n) => ({ id: n.id })),
+              links: currentGraph.edges.map((e) => ({
+                source: e.source,
+                target: e.target,
+              })),
+            });
           }
         };
-        worker.postMessage({
+      }
+
+      try {
+        const wgpu = new Worker(
+          new URL("../../workers/webgpu-layout.worker.ts", import.meta.url),
+          { type: "module" },
+        );
+        activeWorker = wgpu;
+        setLayoutEngine("webgpu");
+        attachWorkerHandlers(wgpu);
+        wgpu.postMessage({
           type: "init",
-          nodes: graph.nodes.map((n) => ({ id: n.id })),
-          links: graph.edges.map((e) => ({ source: e.source, target: e.target })),
+          nodes: currentGraph.nodes.map((n) => ({ id: n.id })),
+          links: currentGraph.edges.map((e) => ({
+            source: e.source,
+            target: e.target,
+          })),
         });
       } catch {
-        // Fallback: positions remain on the spiral seed.
-        worker = null;
+        try {
+          const d3w = new Worker(
+            new URL("../../workers/layout.worker.ts", import.meta.url),
+            { type: "module" },
+          );
+          activeWorker = d3w;
+          setLayoutEngine("d3");
+          attachWorkerHandlers(d3w);
+          d3w.postMessage({
+            type: "init",
+            nodes: currentGraph.nodes.map((n) => ({ id: n.id })),
+            links: currentGraph.edges.map((e) => ({
+              source: e.source,
+              target: e.target,
+            })),
+          });
+        } catch {
+          activeWorker = null;
+        }
       }
 
       // ---- Pan / zoom (custom; @pixi/events is bundled into pixi v8) ----
@@ -283,12 +331,12 @@ export default function GraphCanvas() {
 
         // Draw edges.
         edgeLayer.clear();
-        const edges = graph.edges;
+        const edges = currentGraph.edges;
         for (let i = 0; i < edges.length; i++) {
           const e = edges[i];
           if (!visibleKinds.has(e.kind)) continue;
-          const si = graph.nodes.findIndex((n) => n.id === e.source);
-          const ti = graph.nodes.findIndex((n) => n.id === e.target);
+          const si = currentGraph.nodes.findIndex((n) => n.id === e.source);
+          const ti = currentGraph.nodes.findIndex((n) => n.id === e.target);
           if (si < 0 || ti < 0) continue;
           edgeLayer
             .moveTo(positions[si * 2], positions[si * 2 + 1])
@@ -310,8 +358,8 @@ export default function GraphCanvas() {
             const e = edges[i];
             if (!visibleKinds.has(e.kind)) continue;
             if (!blastSet.has(e.source) || !blastSet.has(e.target)) continue;
-            const si = graph.nodes.findIndex((n) => n.id === e.source);
-            const ti = graph.nodes.findIndex((n) => n.id === e.target);
+            const si = currentGraph.nodes.findIndex((n) => n.id === e.source);
+            const ti = currentGraph.nodes.findIndex((n) => n.id === e.target);
             if (si < 0 || ti < 0) continue;
             overlayLayer
               .moveTo(positions[si * 2], positions[si * 2 + 1])
@@ -320,7 +368,7 @@ export default function GraphCanvas() {
           }
           // Then a pulsing ring around each reachable node.
           for (let i = 0; i < nodeSprites.length; i++) {
-            const id = graph.nodes[i].id;
+            const id = currentGraph.nodes[i].id;
             if (!blastSet.has(id)) continue;
             overlayLayer
               .circle(positions[i * 2], positions[i * 2 + 1], 11 + Math.sin(pulse) * 3)
@@ -343,8 +391,8 @@ export default function GraphCanvas() {
       cleanupRef.current = () => {
         host.removeEventListener("wheel", wheelHandler);
         host.removeEventListener("contextmenu", ctxHandler);
-        worker?.postMessage({ type: "stop" });
-        worker?.terminate();
+        activeWorker?.postMessage({ type: "stop" });
+        activeWorker?.terminate();
         app.ticker.remove(tickerCb);
         app.destroy(true, { children: true, texture: true });
         if (app.canvas.parentNode === host) {
@@ -384,6 +432,16 @@ export default function GraphCanvas() {
           </span>
           <span className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-slate-400">
             {fps} fps
+          </span>
+          <span
+            className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-slate-400"
+            title="Active layout engine"
+          >
+            {layoutEngine === "webgpu"
+              ? "WebGPU"
+              : layoutEngine === "d3"
+                ? "d3-force"
+                : "—"}
           </span>
           {blastFrom ? (
             <button

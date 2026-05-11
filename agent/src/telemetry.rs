@@ -75,6 +75,7 @@ pub struct EventBuilder {
     dst_domain: String,
     protocol: String,
     capability: String,
+    enforcement_action: u8,
 }
 
 impl EventBuilder {
@@ -111,6 +112,7 @@ impl EventBuilder {
     pub fn dst_domain(mut self, v: &str) -> Self { self.dst_domain = v.to_string(); self }
     pub fn protocol(mut self, v: &str) -> Self { self.protocol = v.to_string(); self }
     pub fn capability(mut self, v: &str) -> Self { self.capability = v.to_string(); self }
+    pub fn enforcement_action(mut self, v: u8) -> Self { self.enforcement_action = v; self }
 
     pub fn build(self) -> Self {
         self

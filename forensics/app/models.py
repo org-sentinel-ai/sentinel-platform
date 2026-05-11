@@ -8,6 +8,14 @@ from typing import List, Optional
 from pydantic import BaseModel, Field
 
 
+class GeminiVerification(BaseModel):
+    """Cross-check result from Gemini Pro 2.x on critical incidents."""
+    agrees_with_root_cause: bool
+    agrees_with_severity: bool
+    additional_observations: str
+    severity: str
+
+
 class TelemetryEvent(BaseModel):
     """A single eBPF observation forwarded by the agent."""
     event_id: str
@@ -40,6 +48,7 @@ class PostMortem(BaseModel):
     root_cause: str
     remediation: str
     references: List[str] = Field(default_factory=list)
+    cross_check: Optional[GeminiVerification] = None
 
 
 class SafePinPatch(BaseModel):
@@ -72,3 +81,4 @@ class ForensicsResponse(BaseModel):
     post_mortem_md: str
     safe_pin_patch: SafePinPatch
     slack_card: SlackCard
+    cross_check: Optional[GeminiVerification] = None

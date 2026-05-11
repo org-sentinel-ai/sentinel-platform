@@ -135,8 +135,58 @@ flushed to `service_edges` every minute.
 
 ---
 
-## 6. Health
+## 6. Analytics (ClickHouse)
+
+Requires `CLICKHOUSE_ADDR` to be set. When unset the endpoints return 404.
+
+### Time-series event counts
+
+```bash
+curl -sS "$BASE/api/v1/analytics/time-series" \
+  -G \
+  -d "from=2025-05-10T00:00:00Z" \
+  -d "to=2025-05-11T00:00:00Z" \
+  -d "service_name=payments" \
+  -d "namespace=prod" \
+  -d "interval_min=5"
+```
+
+### Top packages by event volume
+
+```bash
+curl -sS "$BASE/api/v1/analytics/top-packages?limit=10"
+```
+
+---
+
+## 7. Health
 
 ```bash
 curl -sS "$BASE/health"
 ```
+
+---
+
+## 8. What-If Simulator
+
+### Run a simulation
+
+```bash
+curl -sS -X POST "$BASE/api/v1/simulate" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "target_node": "payments",
+    "policy_action": "BLOCK",
+    "duration_hours": 2
+  }'
+```
+
+Response includes an `id` and the full `result` with broken, degraded, and surviving paths.
+
+### Retrieve a cached result
+
+```bash
+curl -sS "$BASE/api/v1/simulate/<simulation_id>"
+```
+
+Cached results expire after 1 hour.
