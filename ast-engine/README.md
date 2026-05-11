@@ -60,17 +60,12 @@ curl 'http://localhost:8081/v1/safe-version?ecosystem=pypi&name=pyymal'
 
 ## Architecture
 
-```
-+--------------+        +--------------+         +--------------+
-| HTTP handler | ---->  | registry     |  ---->  | local cache  |
-|              |        | fetcher      |         | (tar/zip)    |
-+--------------+        +--------------+         +--------------+
-        |                                                ^
-        v                                                |
-+--------------+        +--------------+                 |
-| typosquat    |        | capabilities | <---------------+
-| (Levenshtein)|        | (regex rules)|
-+--------------+        +--------------+
+```mermaid
+flowchart LR
+  HTTP["HTTP handler"] --> Reg["registry fetcher"]
+  Reg --> Cache["local cache<br/>(tar/zip)"]
+  HTTP --> Typo["typosquat<br/>(Levenshtein)"]
+  Cache --> Cap["capabilities<br/>(regex rules)"]
 ```
 
 The capability classifier uses byte-level regexes today. The Week 4

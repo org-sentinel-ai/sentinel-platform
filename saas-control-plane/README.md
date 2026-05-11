@@ -15,28 +15,18 @@ by providing:
 
 ## Architecture split
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                     Customer cluster                        │
-│  ┌──────────┐     ┌──────────────────┐                     │
-│  │  Agent   │────▶│ In-cluster CP    │                     │
-│  └──────────┘     │ (control-plane/) │                     │
-│                   └────────┬─────────┘                     │
-│                            │ anonymised events              │
-└────────────────────────────┼───────────────────────────────┘
-                             │ HTTPS
-┌────────────────────────────┼───────────────────────────────┐
-│                     SaaS control plane                      │
-│  ┌─────────────────────────▼─────────┐                     │
-│  │  saas-control-plane               │                     │
-│  │  • tenant middleware              │                     │
-│  │  • anonymiser proxy               │                     │
-│  │  • billing stub                   │                     │
-│  └───────────────────────────────────┘                     │
-│                            │                               │
-│                            ▼                               │
-│                     Tier-2 LLM (stubbed)                   │
-└─────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+  subgraph Customer["Customer cluster"]
+    direction LR
+    Agent["Agent"] --> InCP["In-cluster CP<br/>(control-plane/)"]
+  end
+  subgraph SaaS["SaaS control plane"]
+    direction TB
+    SaaSCP["saas-control-plane<br/>• tenant middleware<br/>• anonymiser proxy<br/>• billing stub"]
+    SaaSCP --> LLM["Tier-2 LLM (stubbed)"]
+  end
+  InCP -- "anonymised events (HTTPS)" --> SaaSCP
 ```
 
 ### Data flow

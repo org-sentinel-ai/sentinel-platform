@@ -7,20 +7,12 @@ sidebar_position: 3
 Sentinel splits along four agent boundaries; each is independently
 deployable and tested.
 
-```
-+--------------+   syscalls   +-------------+   alerts    +-----------+
-|  Agent ALPHA | ───eBPF────▶ | Agent BRAVO | ──REST───▶  |  Forensics|
-| (Rust/eBPF)  |              | (Go control |             | (Python   |
-|              |              |  plane)     |             |  + Claude)|
-+--------------+              +-------------+             +-----------+
-                                    │                          │
-                              capability ▼                     │
-                              fingerprint                      ▼
-                              +-------------+             +-----------+
-                              | AST Engine  |             | Safe-Pin  |
-                              | (Go)        |             | Bot       |
-                              +-------------+             | (Node)    |
-                                                          +-----------+
+```mermaid
+flowchart LR
+  Alpha["Agent ALPHA<br/>(Rust/eBPF)"] -- "syscalls (eBPF)" --> Bravo["Agent BRAVO<br/>(Go control plane)"]
+  Bravo -- "alerts (REST)" --> Forensics["Forensics<br/>(Python + Claude)"]
+  Bravo -- "capability fingerprint" --> AST["AST Engine<br/>(Go)"]
+  Forensics --> Bot["Safe-Pin Bot<br/>(Node)"]
 ```
 
 For the canonical reference diagram and the protocol envelopes, see
