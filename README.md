@@ -38,7 +38,7 @@ helm install sentinel ./charts/sentinel -f charts/sentinel/values-airgapped.yaml
 ## Architecture
 
 | Component | Language | Purpose |
-|---|---|---|
+|---|---|---|---|
 | [`agent/`](agent/) | Rust (`aya-rs`) | eBPF probes (kprobe + LSM + uprobe + XDP), 5-language attribution (Python/Node/Go/JVM/Native), Tier-1 SLM client, COSign verification |
 | [`control-plane/`](control-plane/) | Go | gRPC/REST API, novelty + drift detection, OTLP ingest, K8s CRDs, graph queries, What-If Simulator, ClickHouse analytics, mTLS |
 | [`dashboard/`](dashboard/) | Next.js 15 + PixiJS | WebGL blast-radius graph, alert UI, policy/suppression management, What-If Simulator, incident reports, SSO, billing |

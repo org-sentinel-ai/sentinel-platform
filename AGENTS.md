@@ -4,7 +4,7 @@ This file provides guidance to coding agents (Claude Code, Cursor, Opencode, Cod
 
 ## What this is
 
-Sentinel is a multi-language runtime supply-chain security platform. It uses eBPF to observe syscalls, a polyglot AST engine to classify package capabilities, and an LLM-backed forensics pipeline (currently Claude Sonnet 4.6) to translate kernel events into Slack alerts and GitHub PRs. All eight weeks of [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) are implemented; see [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for the per-component coverage matrix.
+Sentinel is a multi-language runtime supply-chain security platform. It uses eBPF to observe syscalls, a polyglot AST engine to classify package capabilities, a Tier-1 distilled SLM for sub-millisecond advisory classification, and a Claude-backed forensics pipeline to translate kernel events into Slack alerts and GitHub PRs. All eight weeks of [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) are implemented, plus the full PRD roadmap (Phases 0–6 + deferred items). See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for the complete per-component coverage matrix.
 
 ## Repository topology
 
@@ -12,35 +12,43 @@ This is a **polyglot monorepo** with independent module systems per language. Th
 
 | Path | Language | Module system | Role |
 |---|---|---|---|
-| `agent/` | Rust (aya-rs) | Cargo workspace | DaemonSet eBPF agent: kprobes, BPF LSM, CPython + V8 uprobes |
-| `control-plane/` | Go | Root `go.mod` | gRPC ingest, REST API, novelty + drift + suppressions, OTLP, graph CTE |
-| `dashboard/` | TypeScript / Next.js 15 | `pnpm` (workspace member) | PixiJS WebGL graph, alert/policy/suppression UI |
-| `ast-engine/` | Go | **Own** `go.mod` (not in root workspace) | Lockfile parse + capability classifier + safe-version lookup |
+| `agent/` | Rust (aya-rs) | Cargo workspace | DaemonSet eBPF agent: kprobes, BPF LSM, CPython + V8 + Go + JVM + Native uprobes, XDP, Tier-1 SLM client, COSign verification |
+| `control-plane/` | Go | Root `go.mod` | gRPC ingest, REST API, novelty + drift + suppressions, OTLP, graph CTE, What-If Simulator, ClickHouse analytics, mTLS cert manager, K8s CRD controller |
+| `dashboard/` | TypeScript / Next.js 15 | `pnpm` (workspace member) | PixiJS WebGL graph, WebGPU ForceAtlas2 layout, alert/policy/suppression UI, What-If Simulator, incident reports, SSO, billing |
+| `ast-engine/` | Go | **Own** `go.mod` (not in root workspace) | Lockfile parse + Sentinel-IR property graph + capability classifier + safe-version lookup |
 | `safe-pin-bot/` | Node.js (Probot) | `pnpm` | GitHub App that opens Safe-Pin PRs |
-| `forensics/` | Python (FastAPI) | `requirements.txt` | Claude Sonnet 4.6 + anonymizer + audit log |
+| `forensics/` | Python (FastAPI) | `requirements.txt` | Claude Sonnet 4.6 + Gemini cross-check + anonymizer + audit log |
+| `slm-service/` | Python (FastAPI + ONNX) | `requirements.txt` | Tier-1 distilled SLM inference (Phi-3.5-mini / DistilBERT), rule-based stub fallback |
+| `saas-control-plane/` | Go | **Own** `go.mod` | Multi-tenant SaaS scaffold, anonymizer proxy, Stripe billing |
 | `proto/sentinel/v1/` | Protobuf | — | The schema contract. Locked end of Week 1; six files. |
 | `corpus/` | Python + Node | — | Safe-to-distribute attack reproductions (all sinks are 127.0.0.1 or RFC 5737) |
-| `charts/sentinel/` | Helm | — | K8s deployment + RBAC |
+| `charts/sentinel/` | Helm | — | K8s deployment + RBAC + CRDs + air-gapped values |
 | `docs/` | Docusaurus v3 | `pnpm` (workspace member) | Public docs auto-deployed to GitHub Pages |
 
-**Key architectural invariant:** `ast-engine/` has its own `go.mod`. Do not try to build it from the root with `go build ./...` — it is excluded. Always `cd ast-engine && go build ./...`. The root `go.mod` only contains `control-plane/`.
+**Key architectural invariants:**
+- `ast-engine/` has its own `go.mod`. Do not try to build it from the root with `go build ./...` — it is excluded. Always `cd ast-engine && go build ./...`. The root `go.mod` only contains `control-plane/`.
+- `saas-control-plane/` also has its own `go.mod`. Always `cd saas-control-plane && go build ./...`.
 
 ## How everything wires together
 
 ```mermaid
 flowchart LR
-  Agent["agent (Rust)"] -- gRPC --> CP["control-plane (Go)"]
+  Agent["agent (Rust)"] -- gRPC+mTLS --> CP["control-plane (Go)"]
   CP -- HTTP --> AST["ast-engine (Go)"]
-  CP -- HTTP --> Forensics["forensics (Python + Claude)"]
+  CP -- HTTP --> Forensics["forensics (Python + Claude + Gemini)"]
+  CP -- HTTP --> SLM["slm-service (Python + ONNX)"]
+  Agent -- HTTP --> SLM
   Forensics -- HTTP --> Bot["safe-pin-bot (GitHub App)"]
   CP -- REST + SSE --> Dashboard["dashboard (Next.js)"]
   CP -- webhook --> Slack["Slack"]
+  CP -- anonymized telemetry --> SaaS["saas-control-plane (Go)"]
 ```
 
 - Proto schemas in `proto/sentinel/v1/` (`event`, `alert`, `policy`, `service`, `telemetry`, `control_plane`) are the **single source of truth** for inter-component data. Editing them requires regenerating Go bindings (`make proto`) and Rust bindings (built in by `cargo build`).
 - Control-plane <-> agent uses gRPC streaming (`Event` stream up, `WatchPolicies` stream down).
 - Control-plane <-> ast-engine, control-plane <-> forensics, and forensics <-> safe-pin-bot use plain HTTP/JSON.
-- Service URLs are configurable via env (`AST_ENGINE_URL`, `FORENSICS_URL`) with defaults matching the docker-compose service names.
+- Agent <-> SLM service uses HTTP/JSON for sub-millisecond advisory classification.
+- Service URLs are configurable via env (`AST_ENGINE_URL`, `FORENSICS_URL`, `SLM_URL`) with defaults matching the docker-compose service names.
 
 ## Commands
 
@@ -50,8 +58,8 @@ flowchart LR
 make dev                  # docker compose up; brings the full stack online
 make dev-down             # tear down + remove volumes
 make proto                # regenerate Go protobufs (Rust is generated by cargo build)
-make build                # build agent + control-plane + dashboard
-make test                 # run agent + control-plane + dashboard tests
+make build                # build agent + control-plane + dashboard + saas-control-plane
+make test                 # run agent + control-plane + dashboard + saas-control-plane tests
 make lint                 # cargo clippy + golangci-lint + pnpm lint
 make week2-gate           # run the IMDS SSRF end-to-end mock-agent test
 make corpus-all           # fire every attack corpus reproduction
@@ -59,6 +67,7 @@ make trigger-<name>       # fire one reproduction (imds-ssrf, event-stream, xz-s
 make ast-test             # cd ast-engine && go test ./...
 make safe-pin-test        # cd safe-pin-bot && pnpm test
 make forensics-test       # cd forensics && pytest
+make slm-test             # cd slm-service && pytest
 make docs-dev             # local docs preview
 make kind-up              # bootstrap a local kind cluster
 make helm-install         # install the chart into the kind cluster
@@ -79,8 +88,13 @@ go test -run TestDetector ./control-plane/internal/novelty # one test
 go test -tags=integration ./control-plane/...              # integration (uses testcontainers)
 
 # Go ast-engine (separate module — must cd in)
+cd ast-engine && go build ./...
 cd ast-engine && go test ./...
 cd ast-engine && go test ./internal/capabilities/...
+
+# Go saas-control-plane (separate module — must cd in)
+cd saas-control-plane && go build ./...
+cd saas-control-plane && go test ./...
 
 # Dashboard
 cd dashboard && pnpm dev                            # local dev server
@@ -91,10 +105,15 @@ cd dashboard && pnpm test                           # if Jest tests are present
 cd forensics && pip install -r requirements.txt
 cd forensics && pytest
 cd forensics && pytest tests/test_anonymizer.py     # single file
+cd forensics && pytest tests/test_gemini.py         # Gemini cross-check tests
 
 # Safe-pin-bot
 cd safe-pin-bot && pnpm test
 cd safe-pin-bot && pnpm test -- index.test.js       # single file
+
+# SLM Service
+cd slm-service && pip install -r requirements.txt
+cd slm-service && pytest
 ```
 
 ### Required dev environment
@@ -105,15 +124,22 @@ cd safe-pin-bot && pnpm test -- index.test.js       # single file
 - Node.js 22+ and `pnpm`
 - Python 3.11+
 - `protoc` 25+ with `protoc-gen-go` and `protoc-gen-go-grpc`
+- `cosign` (optional, for model signature verification)
 
 ### Required env vars for full functionality
 
 | Variable | Component | Purpose |
-|---|---|---|
+|---|---|---|---|
 | `ANTHROPIC_API_KEY` | forensics | Without it, returns a deterministic template; pipeline still flows |
+| `GEMINI_API_KEY` | forensics | Gemini Pro cross-check for critical severity. Optional. |
 | `GH_APP_ID` + `GH_APP_PRIVATE_KEY` | safe-pin-bot | Registration walkthrough in `safe-pin-bot/README.md` |
 | `SENTINEL_SLACK_WEBHOOK_URL` | control-plane | Rich Block Kit cards; falls back to one-line text |
 | `MAX_SPEND_USD_PER_DAY` | forensics | Tier-2 spend cap (default $50) |
+| `SLM_URL` | agent | Tier-1 SLM service endpoint. Default `http://slm-service:8084` |
+| `CLICKHOUSE_ADDR` | control-plane | Optional. Enables event-time analytics. Example `localhost:9000` |
+| `STRIPE_SECRET_KEY` | saas-control-plane | Optional. Enables live Stripe billing. |
+| `GOOGLE_CLIENT_ID` / `GITHUB_CLIENT_ID` | dashboard | Optional. Enables OAuth SSO. Dev fallback available. |
+| `COSIGN_PUB_KEY` | agent | Optional. Verifies SLM model signatures. |
 
 ## Architectural patterns to know
 
@@ -122,6 +148,9 @@ cd safe-pin-bot && pnpm test -- index.test.js       # single file
 - All probes are loaded by a Rust userspace agent (`agent/src/lib.rs`) via `aya-rs`. The kernel-side BPF programs live in `agent/agent-ebpf/src/`.
 - **Enforcement is gated three ways:** static AST capability AND runtime context match AND Tier-1 score above threshold. Pure ML inference never gates a block. Don't introduce a code path that bypasses these gates.
 - **LSM availability is runtime-detected.** When BPF LSM is unavailable, the agent falls back to `bpf_send_signal(SIGKILL)` via kprobe. The agent must compile and run on macOS (observation-only mode) — never make LSM a build-time requirement.
+- **5-language attribution:** Python (`python.rs`), Node.js (`nodejs.rs`), Go (`golang.rs`), JVM (`jvm.rs` + JVMTI agent), Native (`native.rs`). Each has its own discovery + resolution pipeline.
+- **XDP is opt-in.** `enable_xdp` defaults to `false`. When enabled, the agent loads an XDP program for NIC-level IP blocklist enforcement.
+- **Tier-1 SLM is advisory only.** The SLM client (`slm.rs`) calls the in-cluster SLM service for a score. If score > 0.9 AND a deterministic policy already says DENY, the enforcement action is escalated. Pure ML never gates a block alone.
 - Pod context resolution: `agent/src/pod_context.rs` parses `/proc/<pid>/cgroup` for containerd / cri-o / cgroup-v1 layouts. Cache TTL is 60s with invalidation on `task_exit` tracepoint.
 - Real-kernel testing is deferred — see `agent/TESTING.md` for what cannot be unit-tested.
 
@@ -132,31 +161,60 @@ cd safe-pin-bot && pnpm test -- index.test.js       # single file
 - The forensics client (`internal/forensics_client/`) is **async** via a bounded queue. Never make Tier-2 calls synchronous in the alert-emit path.
 - OTLP ingest (`internal/otlp/`) coalesces edge writes on a 1-minute window — don't add code that writes per-trace.
 - Graph queries (`internal/graph/`) use Postgres recursive CTEs. Neo4j is deferred; don't introduce it.
+- **What-If Simulator** (`internal/simulator/`) runs BFS reachability analysis on cloned graph data. It is read-only — never mutates real policies or alerts.
+- **ClickHouse** (`internal/clickhouse/`) is optional. When `CLICKHOUSE_ADDR` is unset, the control plane continues with Postgres only.
+- **mTLS** (`internal/mtls/`) generates a self-signed CA on first boot, issues leaf certs for agents, and validates client certs on the gRPC server. CA is persisted to K8s secrets or local filesystem.
+- **K8s CRDs** (`internal/crds/`, `internal/controller/`) mirror the YAML policy schema. The CRD controller is optional — enabled via `ENABLE_CRD_CONTROLLER=true`.
+- **Auth** (`internal/auth/`) validates NextAuth.js JWT tokens from the dashboard. If `NEXTAUTH_SECRET` is unset, the middleware passes through (dev mode).
 
 ### Dashboard in `dashboard/`
 
 - App Router (Next.js 15). Server state via TanStack Query; local UI state via React.
-- The graph page (`app/graph/GraphCanvas.tsx`) uses PixiJS v8. Force-directed layout runs in `workers/layout.worker.ts` to keep the main thread free.
+- The graph page (`app/graph/GraphCanvas.tsx`) uses PixiJS v8. Force-directed layout runs in `workers/webgpu-layout.worker.ts` (WebGPU compute shader) with fallback to `workers/layout.worker.ts` (d3-force).
 - Shared API client is `lib/api.ts` — typed wrappers for every endpoint. `NEXT_PUBLIC_API_URL` is the single source of truth for the backend URL.
+- **SSO** via NextAuth.js v5 (`auth.ts`). Supports Google + GitHub OAuth, with a dev-admin credentials fallback when OAuth is not configured.
+- **PDF reports** (`lib/pdf.ts`) use html2canvas + jsPDF for client-side generation. Blast-radius diagrams are simplified SVGs.
 - Markdown is rendered through `react-markdown` + `rehype-sanitize`. Never bypass the sanitizer when rendering LLM output.
+
+### AST Engine in `ast-engine/`
+
+- **Sentinel-IR** (`internal/sir/`) is a property graph with nodes (Symbol, CallSite, Sink, Source, PackageVersion, Capability) and edges (calls, imports, flows-to, granted-capability, transitively-depends-on).
+- **Structural hash** (`internal/sir/hash.go`) computes a Merkle-like hash over normalized AST shape for logic-drift detection.
+- **Capability classification** (`internal/capabilities/`) uses regex scanning of package source for imports of `socket`, `subprocess`, `fs`, etc.
+- Per-ecosystem lockfile parsers: PyPI (`uv.lock`, `poetry.lock`, `requirements.txt`), NPM (`pnpm-lock.yaml`, `package-lock.json`). Go/Java/Rust are stubbed for future tree-sitter integration.
 
 ### Forensics privacy boundary
 
-- Every payload **must** pass through the anonymizer (`forensics/app/anonymizer.py`) before any LLM call. IPs → CIDR class, package names → HMAC-SHA256, pods → UUID v5, env values stripped.
-- Output is structured via Pydantic models (`PostMortem`, `SafePinPatch`, `SlackCard`) — raw LLM text never feeds side-effecting APIs.
+- Every payload **must** pass through the anonymizer (`forensics/app/anonymizer.py`) before any Claude or Gemini call. IPs → CIDR class, package names → HMAC-SHA256, pods → UUID v5, env values stripped.
+- **Gemini cross-check** (`forensics/app/llm.py`) runs only for critical-severity incidents when `GEMINI_API_KEY` is set. It verifies Claude's root cause and severity assessment.
+- Output is structured via Pydantic models (`PostMortem`, `SafePinPatch`, `SlackCard`, `GeminiVerification`) — raw LLM text never feeds side-effecting APIs.
 - The audit log (JSONL + MinIO Object Lock) records every LLM request hash. Don't add code paths that skip it.
 
-### What NOT to add
+### SLM Service in `slm-service/`
+
+- **Model manager** (`internal/model.py`) attempts to download a pre-quantized ONNX model on startup. If download fails or ONNX is unavailable, it falls back to a deterministic rule-based stub classifier.
+- **Fail-open:** If the SLM service is unreachable, the agent logs a warning and continues with score=0.0 (benign).
+- **COSign verification** (`agent/src/slm.rs`): On model download, the agent verifies the signature against `COSIGN_PUB_KEY`. If verification fails, the model is rejected.
+
+### SaaS Control Plane in `saas-control-plane/`
+
+- **Tenant isolation** (`internal/tenant/`) extracts `X-Sentinel-Tenant-ID` from headers or JWT claims.
+- **Anonymizer proxy** (`internal/anonymizer/`) receives telemetry from the in-cluster control plane, scrubs it, and optionally forwards to a Tier-2 LLM.
+- **Stripe billing** (`internal/billing/`) handles subscriptions, webhooks, and invoice previews. Stubbed when `STRIPE_SECRET_KEY` is absent.
+
+## What NOT to add
 
 These appear in the PRD as future work but are explicitly **out of scope** in the current implementation. Do not introduce them without an explicit user ask:
 
-- Tier-1 in-VPC SLMs (heuristics + frontier LLM are sufficient)
-- JVM, Go, Rust runtime attribution (Python + Node only)
-- Neo4j or any custom graph store (Postgres only)
-- Sentinel-IR property graph (regex capability classifier is the current truth)
-- Multi-tenant SaaS control plane, billing, SSO
+- In-VPC SLMs (the current Tier-1 is an ONNX service with rule-based stub; sufficient for now)
 - Windows agents
-- CRDs beyond what's in `charts/sentinel/`
+- gVisor / Firecracker support
+- Neo4j or any custom graph store (Postgres CTEs are sufficient)
+- What-If Simulator ML-based latency prediction (heuristic +5ms/hop is sufficient)
+- Incident-report PDF generator server-side (client-side html2canvas is sufficient)
+- 100k-node graph rendering (1k-node WebGPU target is sufficient)
+- Sentinel-IR tree-sitter parsers for Go/Java/Rust (stubbed; regex classifier is sufficient)
+- Multi-tenant SaaS beyond the current scaffold (single-tenant in-cluster is the current focus)
 
 ## Read these before non-trivial work
 
