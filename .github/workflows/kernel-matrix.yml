@@ -1,0 +1,94 @@
+name: Kernel Matrix
+
+on:
+  pull_request:
+    paths:
+      - "agent/**"
+      - ".github/workflows/kernel-matrix.yml"
+  schedule:
+    # Nightly at 06:00 UTC.
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+# Cancel superseded matrix runs.
+concurrency:
+  group: kernel-matrix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  matrix:
+    # Use a custom Docker image per-kernel so the eBPF verifier we test
+    # against actually matches the target.  The image *kernel* version
+    # is provided by the runner; we install the matching kernel headers
+    # inside the image so `cargo build` resolves the right BTF.
+    name: ${{ matrix.kernel }} / ${{ matrix.distro }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kernel: "5.10"
+            distro: debian-11
+            image: debian:bullseye
+            headers: linux-headers-amd64
+          - kernel: "5.15"
+            distro: ubuntu-22.04
+            image: ubuntu:22.04
+            headers: linux-headers-generic
+          - kernel: "6.1"
+            distro: debian-12
+            image: debian:bookworm
+            headers: linux-headers-amd64
+          - kernel: "6.6"
+            distro: ubuntu-24.04
+            image: ubuntu:24.04
+            headers: linux-headers-generic
+    container:
+      image: ${{ matrix.image }}
+      options: --privileged --cap-add SYS_ADMIN
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install base tooling
+        run: |
+          set -euxo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential curl ca-certificates pkg-config git \
+            clang llvm libelf-dev libbpf-dev libssl-dev \
+            ${{ matrix.headers }} bpftool || true
+
+      - name: Install Rust toolchain
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+
+      - name: Show kernel version
+        run: uname -a
+
+      - name: Cargo build (release)
+        working-directory: agent
+        run: cargo build --release
+
+      - name: Cargo test
+        working-directory: agent
+        run: cargo test --release
+
+      # The runner kernel may not match the matrix label exactly (GitHub
+      # always provides the runner's host kernel); we still attempt to
+      # load the eBPF object to confirm the verifier accepts it.
+      - name: Verify BPF program loads
+        working-directory: agent
+        run: |
+          set -euxo pipefail
+          # Look for the .o produced by libbpf-cargo or aya-build.
+          OBJECT="$(find target -type f -name '*.bpf.o' -print -quit || true)"
+          if [ -z "$OBJECT" ]; then
+            echo "no .bpf.o found; skipping load step"
+            exit 0
+          fi
+          bpftool prog load "$OBJECT" /sys/fs/bpf/sentinel-${{ matrix.kernel }} \
+            type kprobe || (echo "BPF verifier rejected program" && exit 1)
+          bpftool prog show pinned /sys/fs/bpf/sentinel-${{ matrix.kernel }}
+          rm -f /sys/fs/bpf/sentinel-${{ matrix.kernel }}

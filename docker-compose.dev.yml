@@ -1,0 +1,198 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: sentinel-postgres
+    environment:
+      POSTGRES_USER: sentinel
+      POSTGRES_PASSWORD: sentinel
+      POSTGRES_DB: sentinel
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./control-plane/migrations:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sentinel -d sentinel"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  control-plane:
+    build:
+      context: .
+      dockerfile: control-plane/Dockerfile
+    container_name: sentinel-control-plane
+    environment:
+      SENTINEL_DATABASE_URL: postgres://sentinel:sentinel@postgres:5432/sentinel?sslmode=disable
+      SENTINEL_GRPC_ADDR: 0.0.0.0:50051
+      SENTINEL_HTTP_ADDR: 0.0.0.0:8080
+      SENTINEL_LOG_LEVEL: debug
+      SENTINEL_SLACK_WEBHOOK_URL: ${SENTINEL_SLACK_WEBHOOK_URL:-}
+      SENTINEL_MIGRATIONS_PATH: /migrations
+      AST_ENGINE_URL: http://ast-engine:8081
+      FORENSICS_URL: http://forensics:8082
+    ports:
+      - "50051:50051"
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  dashboard:
+    build:
+      context: ./dashboard
+      dockerfile: Dockerfile
+    container_name: sentinel-dashboard
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: http://localhost:8080
+      API_BASE_URL: http://control-plane:8080
+    ports:
+      - "3000:3000"
+    depends_on:
+      control-plane:
+        condition: service_healthy
+
+  # -------------------------------------------------------------------------
+  # Victim apps for integration testing
+  # -------------------------------------------------------------------------
+  victim-python:
+    build:
+      context: ./corpus/victim-python
+      dockerfile: Dockerfile
+    container_name: sentinel-victim-python
+    environment:
+      SERVICE_NAME: victim-python
+      PORT: 8000
+    ports:
+      - "8001:8000"
+    cap_add:
+      - SYS_PTRACE
+    security_opt:
+      - seccomp:unconfined
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8000/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  victim-node:
+    build:
+      context: ./corpus/victim-node
+      dockerfile: Dockerfile
+    container_name: sentinel-victim-node
+    environment:
+      SERVICE_NAME: victim-node
+      PORT: 3001
+    ports:
+      - "3001:3001"
+    cap_add:
+      - SYS_PTRACE
+    security_opt:
+      - seccomp:unconfined
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3001/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # Mock agent for end-to-end Week 2 gate testing
+  mock-agent:
+    build:
+      context: .
+      dockerfile: control-plane/cmd/mock-agent/Dockerfile
+    container_name: sentinel-mock-agent
+    environment:
+      VICTIM_URL: http://victim-python:8000
+      CONTROL_PLANE_URL: http://control-plane:8080
+    depends_on:
+      victim-python:
+        condition: service_healthy
+      control-plane:
+        condition: service_healthy
+    profiles: ["test"]
+
+  # Local MinIO for forensic audit logs (Tier-2)
+  minio:
+    image: minio/minio:latest
+    container_name: sentinel-minio
+    environment:
+      MINIO_ROOT_USER: sentinel
+      MINIO_ROOT_PASSWORD: sentinel123
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+
+  # -------------------------------------------------------------------------
+  # AST capability engine — Agent DELTA (Week 4)
+  # -------------------------------------------------------------------------
+  ast-engine:
+    build:
+      context: ./ast-engine
+      dockerfile: Dockerfile
+    container_name: sentinel-ast-engine
+    environment:
+      AST_LISTEN_ADDR: ":8081"
+      AST_CACHE_DIR: /tmp/sentinel-ast
+    ports:
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD", "/ast-engine", "-version"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+  # -------------------------------------------------------------------------
+  # Safe-Pin Bot — Agent DELTA (Week 4)
+  # -------------------------------------------------------------------------
+  safe-pin-bot:
+    build:
+      context: ./safe-pin-bot
+      dockerfile: Dockerfile
+    container_name: sentinel-safe-pin-bot
+    environment:
+      PORT: "3002"
+      GH_APP_ID: ${GH_APP_ID:-}
+      GH_APP_PRIVATE_KEY: ${GH_APP_PRIVATE_KEY:-}
+    ports:
+      - "3002:3002"
+
+  # -------------------------------------------------------------------------
+  # Forensics — Tier-2 LLM — Agent DELTA (Week 5)
+  # -------------------------------------------------------------------------
+  forensics:
+    build:
+      context: ./forensics
+      dockerfile: Dockerfile
+    container_name: sentinel-forensics
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      FORENSICS_MODEL: ${FORENSICS_MODEL:-claude-sonnet-4-6}
+      ANONYMIZER_HMAC_KEY: ${ANONYMIZER_HMAC_KEY:-sentinel-dev-anonymizer}
+      MAX_SPEND_USD_PER_DAY: ${MAX_SPEND_USD_PER_DAY:-50}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: sentinel
+      MINIO_SECRET_KEY: sentinel123
+      AUDIT_BUCKET: sentinel-audit
+    ports:
+      - "8082:8082"
+    depends_on:
+      minio:
+        condition: service_started
+    volumes:
+      - forensics_data:/var/lib/sentinel
+
+volumes:
+  postgres_data:
+  minio_data:
+  forensics_data:

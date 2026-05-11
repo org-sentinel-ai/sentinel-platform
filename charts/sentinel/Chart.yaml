@@ -1,0 +1,11 @@
+apiVersion: v2
+name: sentinel
+description: Sentinel — Runtime Security Platform
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/sentinel-ai/sentinel
+sources:
+  - https://github.com/sentinel-ai/sentinel
+maintainers:
+  - name: Sentinel Team
+    email: hello@sentinel.ai

@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "sentinel.fullname" . }}-control-plane
+  labels:
+    app.kubernetes.io/name: {{ include "sentinel.name" . }}
+    app.kubernetes.io/component: control-plane
+spec:
+  replicas: {{ .Values.controlPlane.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "sentinel.name" . }}
+      app.kubernetes.io/component: control-plane
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "sentinel.name" . }}
+        app.kubernetes.io/component: control-plane
+    spec:
+      containers:
+        - name: control-plane
+          image: "{{ .Values.controlPlane.image.repository }}:{{ .Values.controlPlane.image.tag }}"
+          imagePullPolicy: {{ .Values.controlPlane.image.pullPolicy }}
+          ports:
+            - name: grpc
+              containerPort: {{ .Values.controlPlane.service.grpcPort }}
+            - name: http
+              containerPort: {{ .Values.controlPlane.service.httpPort }}
+          env:
+            - name: SENTINEL_DATABASE_URL
+              value: {{ .Values.controlPlane.database.url | quote }}
+            - name: SENTINEL_GRPC_ADDR
+              value: "0.0.0.0:{{ .Values.controlPlane.service.grpcPort }}"
+            - name: SENTINEL_HTTP_ADDR
+              value: "0.0.0.0:{{ .Values.controlPlane.service.httpPort }}"
+            - name: SENTINEL_SLACK_WEBHOOK_URL
+              value: {{ .Values.controlPlane.slackWebhookURL | quote }}
+          resources:
+            {{- toYaml .Values.controlPlane.resources | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5

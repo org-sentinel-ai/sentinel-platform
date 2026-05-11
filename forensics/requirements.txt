@@ -1,0 +1,11 @@
+fastapi==0.115.0
+uvicorn[standard]==0.32.0
+pydantic==2.9.0
+# anthropic SDK pinned for stable response shape; pinned with caching support
+anthropic==0.39.0
+# MinIO Python SDK for audit log storage (Object Lock support)
+minio==7.2.7
+# pytest stack for unit tests
+pytest==8.3.3
+pytest-asyncio==0.24.0
+httpx==0.27.2

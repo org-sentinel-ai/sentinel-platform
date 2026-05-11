@@ -1,0 +1,11 @@
+{
+  "name": "sentinel-corpus-event-stream",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Benign reproduction of an event-stream-style hidden import attack. Safe sink: 127.0.0.1:9999.",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "trigger": "SNEAKY_TRIGGER=1 node index.js"
+  }
+}

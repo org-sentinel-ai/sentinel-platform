@@ -1,0 +1,10 @@
+{
+  "name": "sentinel-corpus-lottie-cdn",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Benign reproduction of a lottie-player-style CDN tampering attack.",
+  "main": "dist/bundle.js",
+  "scripts": {
+    "start": "node dist/bundle.js"
+  }
+}

@@ -1,0 +1,25 @@
+/* Sentinel docs theming.  Largely the Docusaurus defaults with a
+   muted brand palette. */
+
+:root {
+  --ifm-color-primary: #2563eb;
+  --ifm-color-primary-dark: #1e54d4;
+  --ifm-color-primary-darker: #1c4fc8;
+  --ifm-color-primary-darkest: #1740a4;
+  --ifm-color-primary-light: #3a73ed;
+  --ifm-color-primary-lighter: #4a7eef;
+  --ifm-color-primary-lightest: #769bf4;
+  --ifm-code-font-size: 95%;
+  --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.1);
+}
+
+[data-theme="dark"] {
+  --ifm-color-primary: #60a5fa;
+  --ifm-color-primary-dark: #4c98f9;
+  --ifm-color-primary-darker: #4192f9;
+  --ifm-color-primary-darkest: #1278f7;
+  --ifm-color-primary-light: #74b2fb;
+  --ifm-color-primary-lighter: #7fb8fb;
+  --ifm-color-primary-lightest: #a2cdfd;
+  --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.3);
+}

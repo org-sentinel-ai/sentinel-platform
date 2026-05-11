@@ -1,0 +1,22 @@
+{
+  "name": "safe-pin-bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sentinel Safe-Pin Bot: GitHub App that opens a PR replacing an offending package with a known-safe version on alert.",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node src/index.js",
+    "build": "echo 'no build step'",
+    "test": "node --test src/*.test.js"
+  },
+  "dependencies": {
+    "@octokit/auth-app": "^7.1.0",
+    "@octokit/rest": "^21.0.0",
+    "express": "^4.21.0",
+    "simple-git": "^3.27.0"
+  },
+  "devDependencies": {
+    "nock": "^13.5.0"
+  }
+}

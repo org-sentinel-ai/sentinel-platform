@@ -1,0 +1,77 @@
+// @ts-check
+// Docusaurus config for the Sentinel docs site.
+const { themes } = require("prism-react-renderer");
+
+/** @type {import('@docusaurus/types').Config} */
+const config = {
+  title: "Sentinel",
+  tagline: "Runtime supply-chain security for cloud workloads",
+  favicon: "img/favicon.ico",
+
+  url: "https://sentinel-ai.github.io",
+  baseUrl: "/sentinel/",
+
+  organizationName: "sentinel-ai",
+  projectName: "sentinel",
+  trailingSlash: false,
+
+  // Treat broken anchors as warnings while content is still being written.
+  onBrokenLinks: "warn",
+  onBrokenMarkdownLinks: "warn",
+
+  i18n: {
+    defaultLocale: "en",
+    locales: ["en"],
+  },
+
+  presets: [
+    [
+      "classic",
+      /** @type {import('@docusaurus/preset-classic').Options} */
+      ({
+        docs: {
+          sidebarPath: require.resolve("./sidebars.js"),
+          routeBasePath: "/",
+          editUrl:
+            "https://github.com/sentinel-ai/sentinel/tree/main/docs/",
+        },
+        blog: false,
+        theme: {
+          customCss: require.resolve("./src/css/custom.css"),
+        },
+      }),
+    ],
+  ],
+
+  themeConfig:
+    /** @type {import('@docusaurus/preset-classic').ThemeConfig} */
+    ({
+      navbar: {
+        title: "Sentinel",
+        items: [
+          {
+            type: "docSidebar",
+            sidebarId: "tutorialSidebar",
+            position: "left",
+            label: "Docs",
+          },
+          {
+            href: "https://github.com/sentinel-ai/sentinel",
+            label: "GitHub",
+            position: "right",
+          },
+        ],
+      },
+      footer: {
+        style: "dark",
+        copyright: `Copyright © ${new Date().getFullYear()} Sentinel.  Apache-2.0 licensed.`,
+      },
+      prism: {
+        theme: themes.github,
+        darkTheme: themes.dracula,
+        additionalLanguages: ["bash", "go", "json", "yaml", "rust", "python"],
+      },
+    }),
+};
+
+module.exports = config;

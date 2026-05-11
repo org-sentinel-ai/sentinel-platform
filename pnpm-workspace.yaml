@@ -1,0 +1,5 @@
+packages:
+  - "dashboard"
+  - "ast-engine"
+  - "safe-pin-bot"
+  - "docs"

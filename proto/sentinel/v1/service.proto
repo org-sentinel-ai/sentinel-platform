@@ -1,0 +1,54 @@
+syntax = "proto3";
+
+package sentinel.v1;
+
+option go_package = "github.com/sentinel-ai/sentinel/proto/sentinel/v1;sentinelv1";
+
+import "google/protobuf/timestamp.proto";
+
+message Service {
+  string service_id = 1;
+  string service_name = 2;
+  string namespace = 3;
+  string cluster_name = 4;
+  
+  enum Language {
+    LANGUAGE_UNSPECIFIED = 0;
+    PYTHON = 1;
+    NODEJS = 2;
+    GO = 3;
+    JVM = 4;
+    RUST = 5;
+  }
+  Language primary_language = 5;
+  repeated Language languages = 6;
+  
+  // Runtime topology
+  repeated string pod_names = 7;
+  repeated string node_names = 8;
+  string deployment_name = 9;
+  
+  // Dependencies
+  repeated Dependency dependencies = 10;
+  
+  // Capabilities observed historically
+  repeated Event.Capability observed_capabilities = 11;
+  
+  // Risk scoring
+  float risk_score = 12;  // 0.0 - 1.0
+  int32 open_alert_count = 13;
+  
+  // Metadata
+  google.protobuf.Timestamp first_seen = 14;
+  google.protobuf.Timestamp last_seen = 15;
+  map<string, string> labels = 16;
+  
+  message Dependency {
+    string package_name = 1;
+    string package_version = 2;
+    string ecosystem = 3;  // "npm", "pypi", "gomod", "maven", "cargo"
+    bool direct = 4;
+    repeated string capabilities = 5;
+    float risk_score = 6;
+  }
+}

@@ -1,0 +1,65 @@
+syntax = "proto3";
+
+package sentinel.v1;
+
+option go_package = "github.com/sentinel-ai/sentinel/proto/sentinel/v1;sentinelv1";
+
+import "google/protobuf/timestamp.proto";
+import "sentinel/v1/event.proto";
+
+message Alert {
+  string alert_id = 1;
+  google.protobuf.Timestamp created_at = 2;
+  google.protobuf.Timestamp resolved_at = 3;
+  
+  enum Severity {
+    SEVERITY_UNSPECIFIED = 0;
+    INFO = 1;
+    LOW = 2;
+    MEDIUM = 3;
+    HIGH = 4;
+    CRITICAL = 5;
+  }
+  Severity severity = 4;
+  
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    OPEN = 1;
+    ACKNOWLEDGED = 2;
+    SUPPRESSED = 3;
+    RESOLVED = 4;
+  }
+  Status status = 5;
+  
+  // What triggered it
+  string rule_id = 6;
+  string rule_name = 7;
+  string rule_description = 8;
+  
+  // Triggering event(s)
+  Event trigger_event = 9;
+  repeated Event related_events = 10;
+  
+  // Attribution
+  string service_name = 11;
+  string service_id = 12;
+  string namespace = 13;
+  string package_name = 14;
+  string package_version = 15;
+  
+  // Analysis
+  string anomaly_type = 16;  // "novelty", "capability_drift", "known_ioc", "tier1_slm"
+  float score = 17;  // ML / heuristic score 0.0-1.0
+  bool blocked = 18;  // Whether the action was blocked at runtime
+  
+  // Remediation
+  string safe_pin_pr_url = 19;
+  string safe_pin_pr_status = 20;  // "open", "merged", "closed"
+  string post_mortem_url = 21;
+  
+  // User interaction
+  string assigned_to = 22;
+  string notes = 23;
+  
+  map<string, string> labels = 24;
+}

@@ -1,0 +1,68 @@
+syntax = "proto3";
+
+package sentinel.v1;
+
+option go_package = "github.com/sentinel-ai/sentinel/proto/sentinel/v1;sentinelv1";
+
+import "google/protobuf/timestamp.proto";
+
+message Event {
+  string event_id = 1;
+  google.protobuf.Timestamp timestamp = 2;
+  
+  // Source identity
+  string service_name = 3;
+  string service_id = 4;
+  string namespace = 5;
+  string pod_name = 6;
+  string node_name = 7;
+  string container_id = 8;
+  
+  // Runtime context
+  int64 pid = 9;
+  int64 tid = 10;
+  string process_name = 11;
+  string command_line = 12;
+  
+  // Package attribution
+  string language = 13;  // "python", "nodejs", "go", "jvm", "rust"
+  string package_name = 14;
+  string package_version = 15;
+  string package_path = 16;
+  string function_name = 17;
+  string file_name = 18;
+  int32 line_number = 19;
+  
+  // Syscall / behavior details
+  string syscall_name = 20;
+  map<string, string> syscall_args = 21;
+  
+  // Network-specific
+  string dst_ip = 22;
+  int32 dst_port = 23;
+  string dst_domain = 24;
+  string protocol = 25;  // "tcp", "udp", "http", "https"
+  
+  // File-specific
+  string file_path = 26;
+  string file_operation = 27;  // "open", "read", "write", "unlink"
+  
+  // Capability observed
+  Capability capability = 28;
+  
+  // Raw enrichment
+  map<string, string> labels = 29;
+  
+  enum Capability {
+    CAPABILITY_UNSPECIFIED = 0;
+    NETWORK_EGRESS = 1;
+    FILE_READ = 2;
+    FILE_WRITE = 3;
+    PROCESS_SPAWN = 4;
+    DYNAMIC_EVAL = 5;
+    CRYPTO_PRIMITIVE = 6;
+    ENV_READ = 7;
+    PTRACE = 8;
+    MODULE_LOAD = 9;
+  }
+}

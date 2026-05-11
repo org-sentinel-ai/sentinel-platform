@@ -1,0 +1,55 @@
+syntax = "proto3";
+
+package sentinel.v1;
+
+option go_package = "github.com/sentinel-ai/sentinel/proto/sentinel/v1;sentinelv1";
+
+import "google/protobuf/timestamp.proto";
+import "sentinel/v1/event.proto";
+import "sentinel/v1/alert.proto";
+import "sentinel/v1/service.proto";
+
+// TelemetryEnvelope is the unified wire format from agent -> control plane.
+// It carries exactly one of the payload types per message.
+message TelemetryEnvelope {
+  string envelope_id = 1;
+  google.protobuf.Timestamp timestamp = 2;
+  
+  // Agent identity
+  string agent_id = 3;
+  string agent_version = 4;
+  string node_name = 5;
+  string cluster_name = 6;
+  
+  // Exactly one payload
+  oneof payload {
+    Event event = 10;
+    Alert alert = 11;
+    ServiceHeartbeat service_heartbeat = 12;
+    AgentMetrics agent_metrics = 13;
+  }
+  
+  // Routing / sequencing
+  uint64 sequence_number = 20;
+  map<string, string> metadata = 21;
+  
+  message ServiceHeartbeat {
+    string service_id = 1;
+    string service_name = 2;
+    string namespace = 3;
+    google.protobuf.Timestamp last_event_time = 4;
+    int64 event_count_1m = 5;
+    int64 event_count_5m = 6;
+    bool healthy = 7;
+  }
+  
+  message AgentMetrics {
+    int64 events_ingested = 1;
+    int64 events_dropped = 2;
+    int64 alerts_generated = 3;
+    float cpu_percent = 4;
+    float memory_mb = 5;
+    int64 bpf_map_size = 6;
+    int64 bpf_map_capacity = 7;
+  }
+}

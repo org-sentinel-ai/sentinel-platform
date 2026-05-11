@@ -1,0 +1,101 @@
+# Default values for sentinel.
+nameOverride: ""
+fullnameOverride: ""
+
+imagePullSecrets: []
+
+controlPlane:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: sentinel/control-plane
+    tag: latest
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    grpcPort: 50051
+    httpPort: 8080
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 128Mi
+  database:
+    url: "postgres://sentinel:sentinel@sentinel-postgres:5432/sentinel?sslmode=disable"
+  slackWebhookURL: ""
+
+dashboard:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: sentinel/dashboard
+    tag: latest
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 3000
+  resources:
+    limits:
+      cpu: 500m
+      memory: 256Mi
+    requests:
+      cpu: 100m
+      memory: 64Mi
+
+agent:
+  enabled: true
+  image:
+    repository: sentinel/agent
+    tag: latest
+    pullPolicy: IfNotPresent
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 256Mi
+    requests:
+      cpu: 250m
+      memory: 64Mi
+  # eBPF requires privileged access on the host
+  privileged: true
+  hostPID: true
+  hostNetwork: false
+  logLevel: info
+  # Runtime enforcement.
+  #   enabled: master kill-switch.  When false, the agent runs in
+  #            observation-only mode regardless of `mode`.
+  #   mode:    `shadow`  — load policies into the BPF map but only emit
+  #                        audit events; never return -EPERM.
+  #            `enforce` — return -EPERM via the BPF LSM hook (or fall
+  #                        back to SIGKILL via the kprobe path on
+  #                        kernels without CONFIG_BPF_LSM).
+  enforcement:
+    enabled: false
+    mode: shadow
+
+postgres:
+  enabled: true
+  image:
+    repository: postgres
+    tag: 16-alpine
+  persistence:
+    enabled: true
+    size: 10Gi
+  auth:
+    username: sentinel
+    password: sentinel
+    database: sentinel
+
+# Local MinIO for forensic audit logs
+minio:
+  enabled: true
+  image:
+    repository: minio/minio
+    tag: latest
+  persistence:
+    enabled: true
+    size: 10Gi
+  auth:
+    rootUser: sentinel
+    rootPassword: sentinel123

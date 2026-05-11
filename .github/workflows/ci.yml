@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  proto-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          version: "25.x"
+      - name: Install Go protoc plugins
+        run: |
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
+      - name: Generate Go protobufs
+        run: make proto-go
+      - name: Check diff
+        run: git diff --exit-code || (echo "Protobufs out of date. Run 'make proto-go' and commit." && exit 1)
+
+  control-plane:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: sentinel
+          POSTGRES_PASSWORD: sentinel
+          POSTGRES_DB: sentinel
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: Download modules
+        working-directory: control-plane
+        run: go mod download
+      - name: Run migrations
+        working-directory: control-plane
+        run: go run ./cmd/server -migrate up -db-url postgres://sentinel:sentinel@localhost:5432/sentinel?sslmode=disable
+      - name: Test
+        working-directory: control-plane
+        run: go test ./...
+      - name: Build
+        working-directory: control-plane
+        run: go build -o bin/server ./cmd/server
+
+  agent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-action@stable
+      - name: Check formatting
+        working-directory: agent
+        run: cargo fmt -- --check
+      - name: Clippy
+        working-directory: agent
+        run: cargo clippy -- -D warnings
+      - name: Test
+        working-directory: agent
+        run: cargo test
+      # eBPF build requires LLVM + kernel headers — deferred to dedicated job
+
+  dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+          cache-dependency-path: dashboard/pnpm-lock.yaml
+      - name: Install dependencies
+        working-directory: dashboard
+        run: pnpm install --frozen-lockfile
+      - name: Lint
+        working-directory: dashboard
+        run: pnpm lint
+      - name: Build
+        working-directory: dashboard
+        run: pnpm build
+
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start dev stack
+        run: make dev-up
+      - name: Health check
+        run: |
+          for i in {1..30}; do
+            curl -sf http://localhost:8080/health && exit 0
+            sleep 2
+          done
+          exit 1
+      - name: Run fake event
+        run: make inject-fake-event
+      - name: Verify alert in API
+        run: |
+          curl -sf http://localhost:8080/api/v1/alerts | grep -q "alerts"
+      - name: Stop dev stack
+        run: make dev-down

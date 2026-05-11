@@ -1,0 +1,5 @@
+DROP INDEX IF EXISTS idx_alerts_drift;
+ALTER TABLE alerts DROP COLUMN IF EXISTS drift;
+ALTER TABLE alerts DROP COLUMN IF EXISTS slack_card;
+ALTER TABLE alerts DROP COLUMN IF EXISTS safe_pin_patch;
+ALTER TABLE alerts DROP COLUMN IF EXISTS post_mortem_md;

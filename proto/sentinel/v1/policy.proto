@@ -1,0 +1,72 @@
+syntax = "proto3";
+
+package sentinel.v1;
+
+option go_package = "github.com/sentinel-ai/sentinel/proto/sentinel/v1;sentinelv1";
+
+import "google/protobuf/timestamp.proto";
+import "sentinel/v1/event.proto";
+
+message Policy {
+  string policy_id = 1;
+  string name = 2;
+  string description = 3;
+  
+  enum Action {
+    ACTION_UNSPECIFIED = 0;
+    LOG = 1;
+    ALERT = 2;
+    BLOCK = 3;
+    KILL = 4;
+  }
+  Action action = 4;
+  
+  // Scope
+  repeated string service_names = 5;
+  repeated string namespaces = 6;
+  repeated string package_names = 7;
+  
+  // Match conditions (all must match for AND semantics)
+  repeated MatchCondition conditions = 8;
+  
+  // Capability rules
+  repeated Event.Capability allowed_capabilities = 9;
+  repeated Event.Capability denied_capabilities = 10;
+  
+  // Network rules
+  repeated CidrRule cidr_rules = 11;
+  repeated PortRule port_rules = 12;
+  repeated DomainRule domain_rules = 13;
+  
+  // Behavior
+  bool novelty_detection = 14;  // Alert on first-seen (service, pkg, dst)
+  bool capability_drift = 15;   // Alert when observed cap != declared cap
+  
+  // Metadata
+  bool enabled = 16;
+  google.protobuf.Timestamp created_at = 17;
+  google.protobuf.Timestamp updated_at = 18;
+  string created_by = 19;
+  map<string, string> labels = 20;
+  
+  message MatchCondition {
+    string field = 1;      // e.g. "syscall_name", "dst_ip", "file_path"
+    string operator = 2;   // "eq", "ne", "contains", "prefix", "regex"
+    string value = 3;
+  }
+  
+  message CidrRule {
+    string cidr = 1;
+    bool allow = 2;  // true = whitelist, false = blacklist
+  }
+  
+  message PortRule {
+    int32 port = 1;
+    bool allow = 2;
+  }
+  
+  message DomainRule {
+    string domain = 1;
+    bool allow = 2;
+  }
+}

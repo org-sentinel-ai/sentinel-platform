@@ -1,0 +1,191 @@
+syntax = "proto3";
+
+package sentinel.v1;
+
+option go_package = "github.com/sentinel-ai/sentinel/proto/sentinel/v1;sentinelv1";
+
+import "google/protobuf/timestamp.proto";
+import "sentinel/v1/event.proto";
+import "sentinel/v1/alert.proto";
+import "sentinel/v1/service.proto";
+import "sentinel/v1/policy.proto";
+import "sentinel/v1/telemetry.proto";
+
+// IngestService receives telemetry from node-local agents.
+service IngestService {
+  rpc StreamTelemetry(stream TelemetryEnvelope) returns (IngestAck);
+  rpc SubmitEvent(Event) returns (IngestAck);
+}
+
+message IngestAck {
+  string envelope_id = 1;
+  bool accepted = 2;
+  string reject_reason = 3;
+  google.protobuf.Timestamp processed_at = 4;
+}
+
+// AlertService for dashboard and integrations.
+service AlertService {
+  rpc ListAlerts(ListAlertsRequest) returns (ListAlertsResponse);
+  rpc GetAlert(GetAlertRequest) returns (Alert);
+  rpc AcknowledgeAlert(AckAlertRequest) returns (Alert);
+  rpc SuppressAlert(SuppressAlertRequest) returns (Alert);
+  rpc ResolveAlert(ResolveAlertRequest) returns (Alert);
+  rpc StreamAlerts(StreamAlertsRequest) returns (stream Alert);
+}
+
+message ListAlertsRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+  repeated Alert.Severity severities = 3;
+  repeated Alert.Status statuses = 4;
+  string service_name = 5;
+  string namespace = 6;
+  string package_name = 7;
+}
+
+message ListAlertsResponse {
+  repeated Alert alerts = 1;
+  string next_page_token = 2;
+  int32 total_count = 3;
+}
+
+message GetAlertRequest {
+  string alert_id = 1;
+}
+
+message AckAlertRequest {
+  string alert_id = 1;
+  string acknowledged_by = 2;
+}
+
+message SuppressAlertRequest {
+  string alert_id = 1;
+  string suppressed_by = 2;
+  string reason = 3;
+  int32 duration_hours = 4;
+}
+
+message ResolveAlertRequest {
+  string alert_id = 1;
+  string resolved_by = 2;
+  string resolution_notes = 3;
+}
+
+message StreamAlertsRequest {
+  repeated Alert.Severity severities = 1;
+  repeated string service_names = 2;
+}
+
+// PolicyService for CRUD on policies.
+service PolicyService {
+  rpc ListPolicies(ListPoliciesRequest) returns (ListPoliciesResponse);
+  rpc GetPolicy(GetPolicyRequest) returns (Policy);
+  rpc CreatePolicy(CreatePolicyRequest) returns (Policy);
+  rpc UpdatePolicy(UpdatePolicyRequest) returns (Policy);
+  rpc DeletePolicy(DeletePolicyRequest) returns (DeletePolicyResponse);
+}
+
+// ControlPlane is the long-lived bidirectional channel between the agent and
+// the control plane. Agents call WatchPolicies once at startup and receive a
+// stream of PolicyUpdate envelopes for every hot-reload event.
+service ControlPlane {
+  rpc WatchPolicies(WatchPoliciesRequest) returns (stream PolicyUpdate);
+}
+
+message WatchPoliciesRequest {
+  string agent_id = 1;
+  string namespace = 2;
+}
+
+message PolicyUpdate {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    UPSERT = 1;
+    DELETE = 2;
+  }
+  Kind kind = 1;
+  string name = 2;
+  Policy policy = 3;  // populated only when kind == UPSERT
+  google.protobuf.Timestamp emitted_at = 4;
+}
+
+message ListPoliciesRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+  bool enabled_only = 3;
+}
+
+message ListPoliciesResponse {
+  repeated Policy policies = 1;
+  string next_page_token = 2;
+}
+
+message GetPolicyRequest {
+  string policy_id = 1;
+}
+
+message CreatePolicyRequest {
+  Policy policy = 1;
+}
+
+message UpdatePolicyRequest {
+  Policy policy = 1;
+}
+
+message DeletePolicyRequest {
+  string policy_id = 1;
+}
+
+message DeletePolicyResponse {
+  bool deleted = 1;
+}
+
+// ServiceCatalog for dependency and topology queries.
+service ServiceCatalog {
+  rpc ListServices(ListServicesRequest) returns (ListServicesResponse);
+  rpc GetService(GetServiceRequest) returns (Service);
+  rpc GetServiceGraph(GetServiceGraphRequest) returns (ServiceGraph);
+}
+
+message ListServicesRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+  string namespace = 3;
+}
+
+message ListServicesResponse {
+  repeated Service services = 1;
+  string next_page_token = 2;
+}
+
+message GetServiceRequest {
+  string service_id = 1;
+}
+
+message GetServiceGraphRequest {
+  string root_service_id = 1;
+  int32 depth = 2;
+}
+
+message ServiceGraph {
+  repeated ServiceNode nodes = 1;
+  repeated ServiceEdge edges = 2;
+  
+  message ServiceNode {
+    string service_id = 1;
+    string service_name = 2;
+    string namespace = 3;
+    float risk_score = 4;
+    int32 open_alert_count = 5;
+    repeated string capabilities = 6;
+  }
+  
+  message ServiceEdge {
+    string source_service_id = 1;
+    string target_service_id = 2;
+    string edge_type = 3;  // "static-dep", "runtime-call", "simulated-attack"
+    int32 call_count_1h = 4;
+    float latency_p99_ms = 5;
+  }
+}

@@ -1,0 +1,118 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "sentinel.fullname" . }}-agent
+  labels:
+    app.kubernetes.io/name: {{ include "sentinel.name" . }}
+    app.kubernetes.io/component: agent
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "sentinel.name" . }}
+      app.kubernetes.io/component: agent
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "sentinel.name" . }}
+        app.kubernetes.io/component: agent
+    spec:
+      hostPID: {{ .Values.agent.hostPID }}
+      hostNetwork: false
+      containers:
+        - name: agent
+          image: "{{ .Values.agent.image.repository }}:{{ .Values.agent.image.tag }}"
+          imagePullPolicy: {{ .Values.agent.image.pullPolicy }}
+          securityContext:
+            privileged: {{ .Values.agent.privileged }}
+            capabilities:
+              add:
+                # BPF — Linux 5.8+ capability that grants BPF syscall access.
+                # Preferred over the legacy SYS_ADMIN grant on modern kernels.
+                - BPF
+                # SYS_ADMIN — still required on kernels <5.8 and for some
+                # BPF program types (LSM attach, raw_tracepoint).
+                - SYS_ADMIN
+                # PERFMON — Linux 5.8+ capability that grants perf_event_open
+                # and tracepoint access (sched_process_exit, etc.).
+                - PERFMON
+                # SYS_RESOURCE — needed for raising RLIMIT_MEMLOCK on
+                # older kernels.
+                - SYS_RESOURCE
+                # SYS_PTRACE — required for attaching uprobes and for
+                # reading /proc/<pid>/mem (CPython frame walker).
+                - SYS_PTRACE
+                # NET_ADMIN — required for XDP and some network BPF
+                # program types.
+                - NET_ADMIN
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: KUBE_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: CLUSTER_NAME
+              value: {{ .Values.clusterName | default "unknown" | quote }}
+            - name: CONTROL_PLANE_ENDPOINT
+              value: "{{ include "sentinel.fullname" . }}-control-plane:{{ .Values.controlPlane.service.grpcPort }}"
+            - name: SENTINEL_LOG_LEVEL
+              value: {{ .Values.agent.logLevel | default "info" | quote }}
+            - name: SENTINEL_ENABLE_BLOCKING
+              value: {{ .Values.agent.enforcement.enabled | default false | quote }}
+            - name: SENTINEL_ENFORCEMENT_MODE
+              value: {{ .Values.agent.enforcement.mode | default "shadow" | quote }}
+          resources:
+            {{- toYaml .Values.agent.resources | nindent 12 }}
+          volumeMounts:
+            - name: debugfs
+              mountPath: /sys/kernel/debug
+              readOnly: false
+            - name: bpf-maps
+              mountPath: /sys/fs/bpf
+              readOnly: false
+            - name: proc
+              # Mounted at /host/proc; combined with `hostPID: true`,
+              # the container's own /proc already exposes host PIDs.
+              # The explicit /host/proc mount gives the agent access
+              # to host-only files (e.g. /proc/<pid>/root/) without
+              # the chroot subtleties of overlaying the standard /proc.
+              mountPath: /host/proc
+              readOnly: true
+            # Kubelet pod directory — used by the pod_context resolver
+            # to recover pod name + namespace via the etc-hosts file.
+            - name: kubelet-pods
+              mountPath: /var/lib/kubelet/pods
+              readOnly: true
+            # Read CPython interpreters and Node JIT perf-maps written
+            # by victim pods.  Most container runtimes mount the
+            # container rootfs under /run/containerd or /var/lib/docker;
+            # the agent walks /proc/<pid>/root/... for actual files.
+            - name: host-tmp
+              mountPath: /tmp
+              readOnly: true
+      volumes:
+        - name: debugfs
+          hostPath:
+            path: /sys/kernel/debug
+        - name: bpf-maps
+          hostPath:
+            path: /sys/fs/bpf
+        - name: proc
+          hostPath:
+            path: /proc
+        - name: kubelet-pods
+          hostPath:
+            path: /var/lib/kubelet/pods
+        - name: host-tmp
+          hostPath:
+            path: /tmp
+      tolerations:
+        # Allow scheduling on control-plane nodes for kind/minikube dev clusters
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/master
+          operator: Exists
+          effect: NoSchedule
