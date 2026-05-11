@@ -44,36 +44,38 @@ For a real Kubernetes cluster:
 
 ## How It Works
 
-```
-┌──────────────────────────────────────────────────────────────────────┐
-│                  Customer Kubernetes Cluster                          │
-│                                                                       │
-│   Python ML pod   Node Gateway   Go API   JVM Service                │
-│        │              │            │           │                      │
-│        └──────────────┴────────────┴───────────┘                     │
-│                       │ eBPF events                                   │
-│                       ▼                                               │
-│   ┌─────────────────────────────────────────────────────────────┐    │
-│   │  Rust agent (DaemonSet) — kprobe / LSM / uprobe             │    │
-│   │   + CPython & V8 stack walkers + per-pid policy map         │    │
-│   └────────────────────────┬────────────────────────────────────┘    │
-│                            │ gRPC                                     │
-│                            ▼                                          │
-│   ┌─────────────────────────────────────────────────────────────┐    │
-│   │  Go control plane — novelty + drift + OTLP + graph CTE      │    │
-│   └─────┬───────────────────────────────┬───────────────────────┘    │
-│         │                               │                             │
-│         ▼                               ▼                             │
-│   AST engine (Go)              Forensics (Python + Claude)            │
-│   capability classifier        post-mortem + Slack card + Safe-Pin    │
-│                                                  │                    │
-│                                                  ▼                    │
-│                                       Safe-Pin Bot (Probot)           │
-│                                       opens GitHub PR                 │
-└──────────────────────────────────────────────────────────────────────┘
-                                  │
-                                  ▼
-                  Next.js dashboard — alerts + WebGL blast radius
+```mermaid
+flowchart TB
+  subgraph K8s["Customer Kubernetes Cluster"]
+    direction TB
+    subgraph Pods["Polyglot Workload Pods"]
+      P1["Python ML"]
+      P2["Node Gateway"]
+      P3["Go API"]
+      P4["JVM Service"]
+    end
+
+    Agent["Rust Agent (DaemonSet)<br/>kprobe / LSM / uprobe<br/>CPython + V8 stack walkers<br/>per-pid policy map"]
+
+    Control["Go Control Plane<br/>novelty + drift + OTLP<br/>recursive-CTE graph queries"]
+
+    AST["AST Engine (Go)<br/>lockfile parse + capability classifier"]
+    Forensics["Forensics (Python + Claude)<br/>anonymizer + post-mortem<br/>+ Slack card + Safe-Pin patch"]
+
+    P1 -- eBPF events --> Agent
+    P2 -- eBPF events --> Agent
+    P3 -- eBPF events --> Agent
+    P4 -- eBPF events --> Agent
+    Agent -- gRPC --> Control
+    Control --> AST
+    Control --> Forensics
+  end
+
+  Bot["Safe-Pin Bot (Probot)<br/>opens GitHub PR"]
+  Dashboard["Next.js Dashboard<br/>alerts + WebGL blast radius"]
+
+  Forensics --> Bot
+  Control --> Dashboard
 ```
 
 Detailed design lives in [Sentinel-PRD.md](Sentinel-PRD.md).
