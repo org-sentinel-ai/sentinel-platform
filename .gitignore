@@ -61,3 +61,6 @@ charts/*/charts/
 # eBPF
 *.o
 *.skel.h
+
+# Local-run state from Makefile.local (host-only dev mode)
+.localrun/

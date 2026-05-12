@@ -1,0 +1,204 @@
+# Makefile.local — host-only Sentinel dev.
+#
+# Everything runs natively on your Mac (Python venvs, `go run`, `pnpm dev`)
+# and talks to LM Studio on localhost. Only Postgres and MinIO run in Docker
+# because they're tedious to install on macOS otherwise.
+#
+# Quick start:
+#   make -f Makefile.local up         # bring everything up
+#   make -f Makefile.local status     # see what's running
+#   make -f Makefile.local logs S=forensics
+#   make -f Makefile.local down       # stop everything
+#
+# Prerequisites on the host:
+#   - Docker (for postgres + minio only)
+#   - Go 1.23+ (Go's GOTOOLCHAIN=auto auto-downloads 1.24 when needed)
+#   - Node 22+ and pnpm
+#   - Python 3.11+
+#   - LM Studio running with both models loaded
+
+SHELL := /bin/bash
+
+# ---------- Config (override on the make command line) ----------
+LMSTUDIO_PORT     ?= 1234
+FORENSICS_MODEL   ?= qwen2.5-coder-7b-instruct-mlx
+SLM_OPENAI_MODEL  ?= qwen2.5-coder-7b-instruct-mlx
+
+ANTHROPIC_URL := http://localhost:$(LMSTUDIO_PORT)
+SLM_OPENAI_URL := http://localhost:$(LMSTUDIO_PORT)/v1
+REPO := $(CURDIR)
+
+# Bookkeeping for PIDs + logs. .localrun/ is gitignored.
+RUN := $(REPO)/.localrun
+PID := $(RUN)/pid
+LOG := $(RUN)/log
+
+.PHONY: up down status logs dirs \
+        postgres control-plane forensics slm ast-engine safe-pin saas dashboard \
+        stop-control-plane stop-forensics stop-slm stop-ast-engine stop-safe-pin stop-saas stop-dashboard \
+        clean
+
+# ---------- Aggregate ----------
+up: dirs postgres ast-engine slm forensics saas control-plane safe-pin dashboard
+	@echo
+	@echo "==> Sentinel local stack up. Endpoints:"
+	@printf "    %-22s %s\n" dashboard       http://localhost:3000
+	@printf "    %-22s %s\n" control-plane   http://localhost:8080
+	@printf "    %-22s %s\n" forensics       http://localhost:8082
+	@printf "    %-22s %s\n" ast-engine      http://localhost:8081
+	@printf "    %-22s %s\n" slm-service     http://localhost:8084
+	@printf "    %-22s %s\n" safe-pin-bot    http://localhost:3002
+	@printf "    %-22s %s\n" saas-cp         http://localhost:8083
+	@printf "    %-22s %s\n" "LM Studio"     http://localhost:$(LMSTUDIO_PORT)
+	@echo
+	@echo "    Tier-1 model: $(SLM_OPENAI_MODEL)"
+	@echo "    Tier-2 model: $(FORENSICS_MODEL)"
+	@echo
+	@echo "    make -f Makefile.local status        # see what's alive"
+	@echo "    make -f Makefile.local logs S=forensics"
+	@echo "    make -f Makefile.local down          # stop everything"
+
+down: stop-dashboard stop-safe-pin stop-control-plane stop-saas stop-forensics stop-slm stop-ast-engine
+	@docker compose -f docker-compose.dev.yml stop postgres minio >/dev/null 2>&1 || true
+	@echo "==> stopped"
+
+dirs:
+	@mkdir -p $(PID) $(LOG)
+
+# ---------- Postgres + MinIO (Docker — the only Docker bits) ----------
+postgres: dirs
+	@echo "==> postgres + minio (Docker)"
+	@docker compose -f docker-compose.dev.yml up -d postgres minio >/dev/null
+	@printf "    waiting for postgres..."
+	@for i in $$(seq 1 30); do \
+	  docker exec sentinel-postgres pg_isready -U sentinel >/dev/null 2>&1 && { echo " ready"; break; }; \
+	  printf "."; sleep 1; \
+	done
+
+# ---------- forensics (Python) ----------
+forensics: dirs
+	@echo "==> forensics (host venv) :8082"
+	@cd forensics && ([ -d .venv ] || python3 -m venv .venv) && \
+	  .venv/bin/pip install -q -r requirements.txt
+	@cd forensics && nohup env \
+	  ANTHROPIC_BASE_URL=$(ANTHROPIC_URL) \
+	  ANTHROPIC_API_KEY=lm-studio \
+	  FORENSICS_MODEL=$(FORENSICS_MODEL) \
+	  ANONYMIZER_HMAC_KEY=sentinel-dev-anonymizer \
+	  MAX_SPEND_USD_PER_DAY=50 \
+	  AUDIT_DIR=$(REPO)/.localrun/forensics-audit \
+	  COST_DB_PATH=$(REPO)/.localrun/forensics-cost.sqlite \
+	  .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8082 \
+	  > $(LOG)/forensics.log 2>&1 & echo $$! > $(PID)/forensics.pid
+	@sleep 1 && echo "    PID $$(cat $(PID)/forensics.pid)"
+
+# ---------- slm-service (Python) ----------
+slm: dirs
+	@echo "==> slm-service (host venv) :8084"
+	@cd slm-service && ([ -d .venv ] || python3 -m venv .venv) && \
+	  .venv/bin/pip install -q -r requirements.txt
+	@cd slm-service && nohup env \
+	  SLM_BACKEND=openai_compat \
+	  SLM_OPENAI_BASE_URL=$(SLM_OPENAI_URL) \
+	  SLM_OPENAI_MODEL=$(SLM_OPENAI_MODEL) \
+	  .venv/bin/uvicorn cmd.server.main:app --host 0.0.0.0 --port 8084 \
+	  > $(LOG)/slm-service.log 2>&1 & echo $$! > $(PID)/slm-service.pid
+	@sleep 1 && echo "    PID $$(cat $(PID)/slm-service.pid)"
+
+# ---------- control-plane (Go, root go.mod) ----------
+control-plane: dirs postgres
+	@echo "==> control-plane (go run) :8080"
+	@nohup env \
+	  GOTOOLCHAIN=auto \
+	  SENTINEL_DATABASE_URL='postgres://sentinel:sentinel@localhost:5432/sentinel?sslmode=disable' \
+	  SENTINEL_GRPC_ADDR=0.0.0.0:50051 \
+	  SENTINEL_HTTP_ADDR=0.0.0.0:8080 \
+	  SENTINEL_LOG_LEVEL=info \
+	  SENTINEL_MIGRATIONS_PATH=$(REPO)/control-plane/migrations \
+	  AST_ENGINE_URL=http://localhost:8081 \
+	  FORENSICS_URL=http://localhost:8082 \
+	  SLM_URL=http://localhost:8084 \
+	  go run ./control-plane/cmd/server \
+	  > $(LOG)/control-plane.log 2>&1 & echo $$! > $(PID)/control-plane.pid
+	@sleep 1 && echo "    PID $$(cat $(PID)/control-plane.pid) (first run compiles Go; ~30s before :8080 responds)"
+
+# ---------- ast-engine (Go, own go.mod) ----------
+ast-engine: dirs
+	@echo "==> ast-engine (go run) :8081"
+	@cd ast-engine && nohup env \
+	  GOTOOLCHAIN=auto \
+	  AST_LISTEN_ADDR=:8081 \
+	  AST_CACHE_DIR=$(REPO)/.localrun/ast-cache \
+	  go run ./cmd/server \
+	  > $(LOG)/ast-engine.log 2>&1 & echo $$! > $(PID)/ast-engine.pid
+	@sleep 1 && echo "    PID $$(cat $(PID)/ast-engine.pid)"
+
+# ---------- saas-control-plane (Go, own go.mod) ----------
+saas: dirs postgres
+	@echo "==> saas-control-plane (go run) :8083"
+	@cd saas-control-plane && nohup env \
+	  GOTOOLCHAIN=auto \
+	  SENTINEL_HTTP_ADDR=:8083 \
+	  SENTINEL_DATABASE_URL='postgres://sentinel:sentinel@localhost:5432/sentinel?sslmode=disable' \
+	  SENTINEL_MIGRATIONS_PATH=$(REPO)/saas-control-plane/migrations \
+	  go run ./cmd/server \
+	  > $(LOG)/saas-control-plane.log 2>&1 & echo $$! > $(PID)/saas-control-plane.pid
+	@sleep 1 && echo "    PID $$(cat $(PID)/saas-control-plane.pid)"
+
+# ---------- safe-pin-bot (Node) ----------
+safe-pin: dirs
+	@echo "==> safe-pin-bot (pnpm) :3002"
+	@cd safe-pin-bot && [ -d node_modules ] || pnpm install
+	@cd safe-pin-bot && nohup env PORT=3002 node src/index.js \
+	  > $(LOG)/safe-pin-bot.log 2>&1 & echo $$! > $(PID)/safe-pin-bot.pid
+	@sleep 1 && echo "    PID $$(cat $(PID)/safe-pin-bot.pid)"
+
+# ---------- dashboard (Next.js) ----------
+dashboard: dirs
+	@echo "==> dashboard (pnpm dev) :3000"
+	@cd dashboard && [ -d node_modules ] || pnpm install
+	@cd dashboard && nohup env \
+	  NEXT_PUBLIC_API_URL=http://localhost:8080 \
+	  NEXT_PUBLIC_FORENSICS_URL=http://localhost:8082 \
+	  pnpm dev \
+	  > $(LOG)/dashboard.log 2>&1 & echo $$! > $(PID)/dashboard.pid
+	@sleep 1 && echo "    PID $$(cat $(PID)/dashboard.pid) (Next.js first compile is lazy on first request)"
+
+# ---------- Status / Stop helpers ----------
+status:
+	@if [ ! -d "$(PID)" ] || [ -z "$$(ls $(PID) 2>/dev/null)" ]; then \
+	  echo "no local services tracked"; exit 0; \
+	fi
+	@for f in $(PID)/*.pid; do \
+	  name=$$(basename $$f .pid); pid=$$(cat $$f 2>/dev/null); \
+	  if [ -n "$$pid" ] && kill -0 $$pid 2>/dev/null; then \
+	    printf "  [UP]    %-22s PID %s\n" "$$name" "$$pid"; \
+	  else \
+	    printf "  [DEAD]  %-22s (stale)\n" "$$name"; \
+	  fi; \
+	done
+	@echo
+	@echo "  postgres / minio (Docker):"
+	@docker ps --filter 'name=sentinel-postgres' --filter 'name=sentinel-minio' \
+	  --format '    {{.Names}}: {{.Status}}' 2>/dev/null || true
+
+logs:
+	@test -n "$(S)" || (echo "Usage: make -f Makefile.local logs S=<service>"; \
+	  echo "Available:"; ls $(LOG) 2>/dev/null | sed 's/\.log$$//;s/^/  /'; exit 1)
+	@test -f $(LOG)/$(S).log || (echo "no log: $(LOG)/$(S).log"; exit 1)
+	@tail -f $(LOG)/$(S).log
+
+# Per-service stop. Each is silent on missing PID.
+stop-%:
+	@f=$(PID)/$*.pid; \
+	if [ -f $$f ]; then pid=$$(cat $$f); \
+	  if kill -0 $$pid 2>/dev/null; then \
+	    echo "  stopping $* (PID $$pid)"; kill $$pid 2>/dev/null || true; \
+	    sleep 0.3; kill -9 $$pid 2>/dev/null || true; \
+	  fi; rm -f $$f; \
+	fi
+
+# Wipe local-run state (logs + pids + caches we created)
+clean: down
+	@rm -rf $(RUN)
+	@echo "removed $(RUN)"

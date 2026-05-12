@@ -12,7 +12,12 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./control-plane/migrations:/docker-entrypoint-initdb.d
+      # NOTE: control-plane runs golang-migrate against /migrations inside its
+      # own image. We deliberately do NOT mount the .sql files into
+      # /docker-entrypoint-initdb.d here — doing so would cause Postgres to
+      # auto-apply them on first boot, which then collides with golang-migrate
+      # ("relation already exists" on CREATE INDEX). Migrations are owned by
+      # the control-plane, not by postgres' init system.
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U sentinel -d sentinel"]
       interval: 5s
@@ -154,6 +159,10 @@ services:
     container_name: sentinel-slm-service
     environment:
       SLM_MODEL_ID: ${SLM_MODEL_ID:-distilbert-base-uncased-finetuned-sst-2-english}
+      SLM_BACKEND: ${SLM_BACKEND:-}
+      SLM_OPENAI_BASE_URL: ${SLM_OPENAI_BASE_URL:-}
+      SLM_OPENAI_MODEL: ${SLM_OPENAI_MODEL:-}
+      SLM_OPENAI_API_KEY: ${SLM_OPENAI_API_KEY:-}
     ports:
       - "8084:8084"
     healthcheck:
@@ -246,6 +255,7 @@ services:
     container_name: sentinel-forensics
     environment:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
       FORENSICS_MODEL: ${FORENSICS_MODEL:-claude-sonnet-4-6}
       ANONYMIZER_HMAC_KEY: ${ANONYMIZER_HMAC_KEY:-sentinel-dev-anonymizer}
       MAX_SPEND_USD_PER_DAY: ${MAX_SPEND_USD_PER_DAY:-50}

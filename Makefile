@@ -1,4 +1,4 @@
-.PHONY: all dev dev-up dev-down proto build test lint clean kind-up kind-down helm-install \
+.PHONY: all dev dev-up dev-down dev-local-llm proto build test lint clean kind-up kind-down helm-install \
         trigger-imds-ssrf trigger-event-stream trigger-xz-staged trigger-lottie-cdn \
         trigger-reverse-shell trigger-credential-exfil corpus-all smoke-live \
         ast-test safe-pin-test forensics-test slm-test docs-build docs-dev \
@@ -22,6 +22,34 @@ dev-up:
 
 dev-down:
 	docker compose -f docker-compose.dev.yml down -v
+
+# ---------------------------------------------------------------------------
+# Local-LLM dev: route Tier-1 (slm-service) and Tier-2 (forensics) at
+# LM Studio on the host. Requires LM Studio's local server enabled on
+# port 1234 with both models loaded.
+# ---------------------------------------------------------------------------
+LMSTUDIO_HOST ?= host.docker.internal
+LMSTUDIO_PORT ?= 1234
+FORENSICS_MODEL ?= qwen2.5-coder-7b-instruct
+SLM_OPENAI_MODEL ?= phi-3.5-mini-instruct
+
+dev-local-llm:
+	@echo "==> Sentinel local-LLM dev: LM Studio as Tier-1 + Tier-2 backend"
+	@echo "    LM Studio:        http://localhost:$(LMSTUDIO_PORT)  (must be running on host)"
+	@echo "    Tier-2 model:     $(FORENSICS_MODEL)"
+	@echo "    Tier-1 model:     $(SLM_OPENAI_MODEL)"
+	@ANTHROPIC_BASE_URL="http://$(LMSTUDIO_HOST):$(LMSTUDIO_PORT)" \
+	 ANTHROPIC_API_KEY=lm-studio \
+	 FORENSICS_MODEL="$(FORENSICS_MODEL)" \
+	 SLM_BACKEND=openai_compat \
+	 SLM_OPENAI_BASE_URL="http://$(LMSTUDIO_HOST):$(LMSTUDIO_PORT)/v1" \
+	 SLM_OPENAI_MODEL="$(SLM_OPENAI_MODEL)" \
+	 docker compose -f docker-compose.dev.yml up -d --build
+	@echo
+	@echo "==> Stack up. Quick health:"
+	@echo "    curl http://localhost:8082/healthz   # forensics"
+	@echo "    curl http://localhost:8084/healthz   # slm-service"
+	@echo "    open http://localhost:3000           # dashboard"
 
 # ---------------------------------------------------------------------------
 # Protobuf generation

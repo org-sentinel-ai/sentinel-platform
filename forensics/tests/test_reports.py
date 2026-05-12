@@ -83,6 +83,12 @@ def test_pdf_endpoint_503_when_weasyprint_missing(client, monkeypatch):
 
 def test_render_html_smoke():
     """The Jinja template should produce a non-empty HTML doc."""
+    if reports_mod._env is None:
+        pytest.skip(
+            "jinja2/markdown-it-py not installed: "
+            f"{reports_mod._render_import_error}"
+        )
+
     from app.models import ReportPdfRequest
 
     html = reports_mod.render_report_html(ReportPdfRequest(**_FIXTURE))

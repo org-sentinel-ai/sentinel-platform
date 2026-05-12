@@ -229,14 +229,26 @@ class ForensicsLLM:
     ):
         self.model = model
         self.api_key = api_key or os.environ.get("ANTHROPIC_API_KEY")
+        self.base_url = os.environ.get("ANTHROPIC_BASE_URL") or None
         self.cost = cost or CostTracker()
         self.audit = audit or AuditLog()
         self._gemini = GeminiClient()
         self._client = None
-        if self.api_key:
+        # Activate when a real key is set OR a base_url override is configured
+        # (LM Studio / Ollama / vLLM expose an Anthropic-compatible endpoint
+        # but ignore the key — we pass a dummy so the SDK is happy).
+        if self.api_key or self.base_url:
             try:
                 import anthropic  # noqa: WPS433
-                self._client = anthropic.Anthropic(api_key=self.api_key)
+                self._client = anthropic.Anthropic(
+                    api_key=self.api_key or "lm-studio",
+                    base_url=self.base_url,
+                )
+                if self.base_url:
+                    log.info(
+                        "forensics LLM pointed at %s (model=%s) — spend cap disabled",
+                        self.base_url, self.model,
+                    )
             except Exception as e:
                 log.warning("anthropic SDK init failed; falling back to template: %s", e)
 
@@ -265,7 +277,10 @@ class ForensicsLLM:
             log.info("no Anthropic client configured; returning template response")
             return self._template_response(anonymised_envelope)
 
-        if self.cost.would_exceed(tenant_id, PROJECTED_COST_USD_PER_CALL):
+        # Spend cap only applies to real Anthropic API calls; LM Studio /
+        # other local endpoints are free, so we skip the check when a
+        # base_url override is configured.
+        if not self.base_url and self.cost.would_exceed(tenant_id, PROJECTED_COST_USD_PER_CALL):
             log.warning("daily spend cap hit for tenant=%s; returning template", tenant_id)
             return self._template_response(anonymised_envelope)
 
@@ -285,6 +300,9 @@ class ForensicsLLM:
                 log.error("Claude call failed: %s", e)
                 return self._template_response(anonymised_envelope)
 
+            # Local backends are free; don't pollute the cost ledger.
+            if self.base_url:
+                cost_usd = 0.0
             self.cost.record(tenant_id, cost_usd)
             self.audit.record_call(
                 tenant_id=tenant_id,

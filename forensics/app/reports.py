@@ -16,9 +16,6 @@ import logging
 from pathlib import Path
 from typing import Optional
 
-from jinja2 import Environment, FileSystemLoader, select_autoescape
-from markdown_it import MarkdownIt
-
 from .models import ReportPdfRequest
 
 _log = logging.getLogger(__name__)
@@ -27,19 +24,37 @@ _log = logging.getLogger(__name__)
 # service is run from the repo root or from the docker image's /app.
 _TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "templates"
 
-_env = Environment(
-    loader=FileSystemLoader(str(_TEMPLATE_DIR)),
-    autoescape=select_autoescape(["html", "xml"]),
-)
+# Defer ALL optional render deps (jinja2, markdown-it-py, weasyprint) so the
+# forensics service still imports cleanly on a host that hasn't `pip install`-ed
+# the report-rendering requirements yet. The route registers either way and
+# returns 503 when any required dep is missing.
+_env = None
+_md = None
+_WeasyHTML = None
+weasyprint_available = False
+_weasy_import_error: Optional[str] = None
+_render_import_error: Optional[str] = None
 
-_md = MarkdownIt("commonmark", {"html": False, "linkify": True, "typographer": True})
+try:  # pragma: no cover - import guard exercised only in environments w/o libs
+    from jinja2 import Environment, FileSystemLoader, select_autoescape
+    from markdown_it import MarkdownIt
 
-# Defer the WeasyPrint import — its native deps may be missing.
+    _env = Environment(
+        loader=FileSystemLoader(str(_TEMPLATE_DIR)),
+        autoescape=select_autoescape(["html", "xml"]),
+    )
+    _md = MarkdownIt("commonmark", {"html": False, "linkify": True, "typographer": True})
+except Exception as exc:  # noqa: BLE001
+    _render_import_error = f"{type(exc).__name__}: {exc}"
+    _log.warning(
+        "jinja2/markdown-it-py unavailable — /v1/reports/pdf will respond 503. Reason: %s",
+        _render_import_error,
+    )
+
 try:  # pragma: no cover - import guard exercised only in environments w/o libs
     from weasyprint import HTML as _WeasyHTML  # type: ignore
 
     weasyprint_available = True
-    _weasy_import_error: Optional[str] = None
 except Exception as exc:  # noqa: BLE001 - we want to swallow OSError too
     _WeasyHTML = None  # type: ignore[assignment]
     weasyprint_available = False
@@ -52,11 +67,21 @@ except Exception as exc:  # noqa: BLE001 - we want to swallow OSError too
 
 def render_markdown(md: str) -> str:
     """Render markdown to safe HTML using markdown-it-py."""
+    if _md is None:
+        raise RuntimeError(
+            "markdown-it-py / jinja2 is not available in this environment: "
+            f"{_render_import_error}"
+        )
     return _md.render(md or "")
 
 
 def render_report_html(req: ReportPdfRequest) -> str:
     """Render the Jinja2 HTML template for a single incident report."""
+    if _env is None:
+        raise RuntimeError(
+            "jinja2 is not available in this environment: "
+            f"{_render_import_error}"
+        )
     template = _env.get_template("report.html")
     return template.render(
         title=req.title,
