@@ -90,6 +90,44 @@ func main() {
 		})
 	})
 
+	// POST /v1/scan/typosquat — scan a parsed lockfile for typosquatting.
+	mux.HandleFunc("/v1/scan/typosquat", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Ecosystem       string `json:"ecosystem"`
+			LockfileName    string `json:"lockfile_name,omitempty"`
+			LockfileContent []byte `json:"lockfile_content,omitempty"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON", http.StatusBadRequest)
+			return
+		}
+		if req.Ecosystem == "" {
+			http.Error(w, "ecosystem required", http.StatusBadRequest)
+			return
+		}
+		var tree *deptree.DepTree
+		var err error
+		if req.LockfileName != "" && len(req.LockfileContent) > 0 {
+			tree, err = parsers.ParseByFilename(req.LockfileName, req.LockfileContent)
+		} else {
+			http.Error(w, "lockfile_name and lockfile_content required", http.StatusBadRequest)
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		findings := typosquat.ScanLockfile(tree)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"findings":   findings,
+			"scanned_at": time.Now().UTC().Format(time.RFC3339),
+		})
+	})
+
 	// POST /v1/lockfile/parse — parse a raw lockfile into a normalised DepTree.
 	// Routing precedence: explicit ?ecosystem= query param (gomod, maven, cargo,
 	// pypi, npm), else fall back to filename-based dispatch.
