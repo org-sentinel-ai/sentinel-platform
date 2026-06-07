@@ -20,4 +20,4 @@ CREATE TABLE IF NOT EXISTS suppressions (
     )
 );
 
-CREATE INDEX idx_suppressions_expires ON suppressions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_suppressions_expires ON suppressions(expires_at);

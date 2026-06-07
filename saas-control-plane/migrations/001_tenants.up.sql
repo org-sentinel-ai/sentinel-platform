@@ -13,8 +13,8 @@ CREATE TABLE IF NOT EXISTS tenants (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_tenants_lookup ON tenants(tenant_id);
-CREATE INDEX idx_tenants_status ON tenants(status);
+CREATE INDEX IF NOT EXISTS idx_tenants_lookup ON tenants(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_tenants_status ON tenants(status);
 
 -- Default trigger to keep updated_at current.
 CREATE OR REPLACE FUNCTION update_updated_at_column()
