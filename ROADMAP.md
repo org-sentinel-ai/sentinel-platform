@@ -1,6 +1,8 @@
 # Sentinel — Long-Horizon Roadmap (40 Weeks)
 
-**Note:** This is the phased long-horizon view, written before the 8-week sprint plan. The actually-executed plan is [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md); the achieved coverage is in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md). Phases 0–3 of this roadmap are functionally covered by the sprint (with intentional cuts noted there). Phases 4–6 — SaaS multi-tenancy, full Tier-2 hardening, additional language runtimes — remain ahead.
+**Status:** Historical phase view. **Superseded for prioritization by [STRATEGY.md](STRATEGY.md)** (the current operating doc — wedge, ICP, land-expand, pricing, four-quarter roadmap, KPIs, discipline list).
+
+**Note:** This is the phased long-horizon view, written before the 8-week sprint plan. The actually-executed plan is [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md); the achieved coverage is in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md). Phases 0–3 of this roadmap are functionally covered by the sprint (with intentional cuts noted there). Phases 4–6 — SaaS multi-tenancy, full Tier-2 hardening, additional language runtimes — are now reframed in STRATEGY.md as the Q3 2026 → Q2 2027 four-quarter plan.
 
 **Source of truth:** [Sentinel-PRD.md](Sentinel-PRD.md)
 **Audience:** Founding team + dispatched coding agents
