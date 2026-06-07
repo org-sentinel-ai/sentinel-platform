@@ -451,3 +451,18 @@ export const simulateApi = {
   get: (id: string) =>
     request<SimulationResponse>(`/api/v1/simulate/${encodeURIComponent(id)}`),
 };
+
+// ---------------------------------------------------------------------------
+// KPIs
+// ---------------------------------------------------------------------------
+
+export interface KPIMetrics {
+  prs_merged_within_7_days_pct: number;
+  kills_flagged_pre_install_pct: number;
+  pre_cve_count: number;
+  avg_install_to_first_kill_days: number;
+}
+
+export const kpiApi = {
+  get: () => request<KPIMetrics>("/api/v1/kpis"),
+};

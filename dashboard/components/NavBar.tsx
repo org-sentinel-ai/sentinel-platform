@@ -12,6 +12,7 @@ const LINKS: { href: string; label: string }[] = [
   { href: "/reports", label: "Reports" },
   { href: "/policies", label: "Policies" },
   { href: "/suppressions", label: "Suppressions" },
+  { href: "/kpis", label: "KPIs" },
   { href: "/billing", label: "Billing" },
 ];
 
