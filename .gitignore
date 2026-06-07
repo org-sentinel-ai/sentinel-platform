@@ -64,3 +64,6 @@ charts/*/charts/
 
 # Local-run state from Makefile.local (host-only dev mode)
 .localrun/
+
+# cco daemon working directory
+.cco/
