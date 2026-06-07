@@ -29,8 +29,12 @@ runs:
 
     - name: Run sentinel scan
       shell: bash
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+        SCAN_FAIL_ON: ${{ inputs.fail-on }}
+        SCAN_SBOM: ${{ inputs.sbom-output }}
       run: |
-        /tmp/sentinel-scan --path "${{ inputs.path }}" --fail-on "${{ inputs.fail-on }}" --sbom "${{ inputs.sbom-output }}" --no-osv
+        /tmp/sentinel-scan --path "${SCAN_PATH}" --fail-on "${SCAN_FAIL_ON}" --sbom "${SCAN_SBOM}" --no-osv
 
     - name: Upload SBOM artifact
       uses: actions/upload-artifact@v4

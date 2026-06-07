@@ -6,9 +6,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -60,6 +64,7 @@ func WithCacheDir(dir string) Option {
 			cachePath := filepath.Join(dir, "vulndb-cache.sqlite")
 			db, err := sql.Open("sqlite", cachePath)
 			if err != nil {
+				log.Printf("vulndb: open cache %s: %v", cachePath, err)
 				return
 			}
 			if _, err := db.Exec(`
@@ -73,6 +78,7 @@ func WithCacheDir(dir string) Option {
 				)
 			`); err != nil {
 				db.Close()
+				log.Printf("vulndb: create cache table %s: %v", cachePath, err)
 				return
 			}
 			c.db = db
@@ -245,11 +251,12 @@ func (c *Client) queryBatch(ctx context.Context, queries []query) ([]result, err
 		return nil, err
 	}
 	defer resp.Body.Close()
+	defer io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("vulndb batch: status %s", resp.Status)
 	}
 	var r batchResponse
-	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&r); err != nil {
 		return nil, err
 	}
 	return r.Results, nil
@@ -263,9 +270,9 @@ func vulnToFinding(name, version string, v osvVuln) Finding {
 	}
 	if len(v.Severity) > 0 {
 		if v.Severity[0].Score != "" {
-			f.Severity = v.Severity[0].Score
+			f.Severity = cvssToSeverity(v.Severity[0].Score)
 		} else if v.Severity[0].Type != "" {
-			f.Severity = v.Severity[0].Type
+			f.Severity = cvssToSeverity(v.Severity[0].Type)
 		}
 	}
 	for _, a := range v.Affected {
@@ -335,6 +342,38 @@ type rangeItem struct {
 type rangeEvent struct {
 	Introduced string `json:"introduced,omitempty"`
 	Fixed      string `json:"fixed,omitempty"`
+}
+
+// cvssToSeverity maps a CVSS score or type string to a CycloneDX severity level.
+func cvssToSeverity(s string) string {
+	s = strings.ToUpper(s)
+	switch s {
+	case "CRITICAL":
+		return "CRITICAL"
+	case "HIGH":
+		return "HIGH"
+	case "MEDIUM":
+		return "MEDIUM"
+	case "LOW":
+		return "LOW"
+	case "NONE":
+		return "NONE"
+	}
+	if score, err := strconv.ParseFloat(s, 64); err == nil {
+		switch {
+		case score >= 9.0:
+			return "CRITICAL"
+		case score >= 7.0:
+			return "HIGH"
+		case score >= 4.0:
+			return "MEDIUM"
+		case score > 0.0:
+			return "LOW"
+		default:
+			return "NONE"
+		}
+	}
+	return s
 }
 
 func osvEcosystemName(s string) string {

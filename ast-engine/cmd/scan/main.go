@@ -92,9 +92,11 @@ func runScan(cmd *cobra.Command, args []string) error {
 			continue
 		}
 
-		// Add components to SBOM.
+		// Add components to SBOM with version-qualified BOMRef.
 		for _, node := range tree.Nodes {
+			bomRef := node.Name + "@" + node.Version
 			c := cyclonedx.Component{
+				BOMRef:  bomRef,
 				Type:    cyclonedx.ComponentTypeLibrary,
 				Name:    node.Name,
 				Version: node.Version,
@@ -224,7 +226,7 @@ func runScan(cmd *cobra.Command, args []string) error {
 		}
 		if f.Package != "" {
 			v.Affects = &[]cyclonedx.Affects{
-				{Ref: f.Package},
+				{Ref: f.Package + "@" + f.Version},
 			}
 		}
 		*bom.Vulnerabilities = append(*bom.Vulnerabilities, v)

@@ -76,8 +76,8 @@ func TestKnownVulnerable(t *testing.T) {
 	if f.AdvisoryID != "GHSA-1234-5678" {
 		t.Fatalf("expected advisory GHSA-1234-5678, got %s", f.AdvisoryID)
 	}
-	if f.Severity != "9.8" {
-		t.Fatalf("expected severity 9.8, got %s", f.Severity)
+	if f.Severity != "CRITICAL" {
+		t.Fatalf("expected severity CRITICAL (mapped from CVSS 9.8), got %s", f.Severity)
 	}
 	if f.FixedIn != "1.0.1" {
 		t.Fatalf("expected fixed in 1.0.1, got %s", f.FixedIn)
