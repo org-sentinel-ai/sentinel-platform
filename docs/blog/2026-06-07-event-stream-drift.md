@@ -4,7 +4,7 @@ description: "How Sentinel would have detected the event-stream backdoor before 
 tags: [corpus, replay, event-stream, drift]
 ---
 
-In September 2018, the popular npm package `event-stream` was compromised when a new maintainer (`right9ctrl`) added a hidden dependency on `flatmap-stream`. The payload targeted the Copay Bitcoin wallet and exfiltrated private keys.
+In November 2018, the popular npm package `event-stream@3.3.6` was compromised when a new maintainer (`right9ctrl`) published a version containing a hidden dependency on `flatmap-stream`. The payload targeted the Copay Bitcoin wallet and exfiltrated private keys.
 
 ## Attack Recap
 
@@ -23,20 +23,19 @@ Sentinel's AST engine parses lockfiles and builds a **Sentinel-IR (SIR)** proper
 ## Realistic CLI Output
 
 ```bash
-$ sentinel scan --lockfile package-lock.json
-[DRIFT] event-stream@3.3.4 → event-stream@3.3.6
-  Ecosystem:    npm
-  Capability drift: +NETWORK_EGRESS, +CRYPTO_PRIMITIVE
-  Structural hash:  MISMATCH (confidence: 0.97)
-  Hidden import:    flatmap-stream (not in source tag)
-  Safe version:     event-stream@3.3.4
-  Action:           BLOCK recommended — capability drift in patch release
+$ sentinel scan --path .
+found 1 lockfile(s)
+[MEDIUM] package-lock.json event-stream@3.3.6: capability-drift
+
+1 finding(s)
 ```
 
 ## One-Line Install
 
 ```bash
-npm install -g @sentinel-ai/cli && sentinel scan --lockfile package-lock.json
+npm install -g @sentinel-ai/cli && sentinel scan --path .
 ```
 
 Capability drift catches what CVE databases miss: the moment a trusted package starts doing something it was never allowed to do.
+
+[Read more about Sentinel's detection strategy →](https://github.com/org-sentinel-ai/sentinel-platform/blob/main/STRATEGY.md)

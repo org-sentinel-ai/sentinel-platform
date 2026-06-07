@@ -8,7 +8,7 @@ In January 2022, the maintainer of `colors.js` and `faker.js` intentionally intr
 
 ## Attack Recap
 
-- `colors@1.4.1` and `colors@1.4.2` printed garbled "LIBERTY" banners and triggered infinite loops.
+- `colors@1.4.1` printed garbled "LIBERTY" banners, and `colors@1.4.44-liberty-2` triggered infinite loops.
 - `faker@6.6.6` followed the same pattern.
 - Because these were patch releases inside widely-transitive dependencies, the breakage propagated through the ecosystem in hours.
 
@@ -18,26 +18,24 @@ While not a traditional backdoor, this class of "churn attack" is exactly what S
 
 1. **Volume anomaly**: A package with 20M+ weekly downloads that historically had stable structural hashes suddenly showed 100% hash churn across all entry points.
 2. **Capability explosion**: `colors` — previously classified as `RENDER` only — suddenly gained `PROCESS_SPAWN` (the infinite loop is effectively a denial-of-service primitive).
-3. **Novelty window**: The 14-day novelty detector flags any package with a >50% structural hash delta in a patch release as `SUSPICIOUS`, generating an alert before the majority of CI pipelines pull the new version.
+3. **Novelty window**: The 14-day novelty detector flags any package with a >50% structural hash delta in a patch release as suspicious, generating an alert before the majority of CI pipelines pull the new version.
 
 ## Realistic CLI Output
 
 ```bash
-$ sentinel scan --lockfile yarn.lock
-[NOVELTY] colors@1.4.0 → colors@1.4.2
-  Ecosystem:    npm
-  Structural churn: 100% (all entry points changed)
-  New capabilities: +PROCESS_SPAWN (infinite loop primitive)
-  Download volume:  20M+/week
-  Novelty window:     14-day critical
-  Safe version:       colors@1.4.0
-  Action:             HOLD — patch release with full hash churn
+$ sentinel scan --path .
+found 1 lockfile(s)
+[MEDIUM] yarn.lock colors@1.4.44-liberty-2: capability-drift
+
+1 finding(s)
 ```
 
 ## One-Line Install
 
 ```bash
-yarn global add @sentinel-ai/cli && sentinel scan --lockfile yarn.lock
+yarn global add @sentinel-ai/cli && sentinel scan --path .
 ```
 
 Churn is a signal, not just noise. Sentinel's novelty detector treats sudden structural instability as a first-class security event — because the next infinite loop might not be protestware; it might be ransom.
+
+[Read more about Sentinel's detection strategy →](https://github.com/org-sentinel-ai/sentinel-platform/blob/main/STRATEGY.md)

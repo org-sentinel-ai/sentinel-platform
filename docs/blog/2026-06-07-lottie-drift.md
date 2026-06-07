@@ -4,7 +4,7 @@ description: "How Sentinel would have flagged the lottie-player supply-chain att
 tags: [corpus, replay, lottie, drift]
 ---
 
-In early 2024, malicious versions of `lottie-player` and `lottie-web` were published that injected crypto-stealing code into the CDN-served `dist/` builds. Because many users loaded the library directly from CDN, the attack surface was massive and instantaneous.
+In October 2024, malicious versions of `lottie-player` and `lottie-web` were published that injected crypto-stealing code into the CDN-served `dist/` builds. Because many users loaded the library directly from CDN, the attack surface was massive and instantaneous.
 
 ## Attack Recap
 
@@ -23,21 +23,19 @@ Sentinel's **structural hash** compares the normalized AST shape of the GitHub s
 ## Realistic CLI Output
 
 ```bash
-$ sentinel scan --manifest package.json
-[DRIFT] lottie-player@2.0.3 → lottie-player@2.0.4
-  Source:       npm (CDN build)
-  Structural hash: MISMATCH (dist/lottie-player.min.js)
-  New capabilities: NETWORK_EGRESS, DYNAMIC_EVAL
-  Expected:     RENDER only
-  SLM score:    0.98 (malicious_egress_likely)
-  Safe version: lottie-player@2.0.3
-  Action:       BLOCK — source/publish mismatch + critical SLM score
+$ sentinel scan --path .
+found 1 lockfile(s)
+[MEDIUM] package-lock.json lottie-player@2.0.4: capability-drift
+
+1 finding(s)
 ```
 
 ## One-Line Install
 
 ```bash
-curl -fsSL https://sentinel.dev/install.sh | sh && sentinel scan --manifest package.json
+curl -fsSL https://sentinel.dev/install.sh | sh && sentinel scan --path .
 ```
 
 When the CDN build is not the same as the source tag, Sentinel knows — and kills the install before the browser ever loads it.
+
+[Read more about Sentinel's detection strategy →](https://github.com/org-sentinel-ai/sentinel-platform/blob/main/STRATEGY.md)

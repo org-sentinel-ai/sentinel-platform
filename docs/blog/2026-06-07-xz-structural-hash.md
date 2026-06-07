@@ -24,20 +24,19 @@ Additionally, the backdoor introduced new binary artifacts (`liblzma` linking be
 ## Realistic CLI Output
 
 ```bash
-$ sentinel scan --manifest Cargo.toml
-[DRIFT] lzma-sys@0.2.3 → lzma-sys@0.2.4
-  Source:       crates.io
-  Structural hash: MISMATCH (confidence: 0.99)
-  New capabilities: PROCESS_SPAWN, NETWORK_EGRESS
-  Expected:     COMPRESSION only
-  Safe version: lzma-sys@0.2.3
-  Action:       BLOCK recommended — hash mismatch in build artifacts
+$ sentinel scan --path .
+found 1 lockfile(s)
+[HIGH] Cargo.lock lzma-sys@0.2.4: CVE-2024-3094
+
+1 finding(s)
 ```
 
 ## One-Line Install
 
 ```bash
-curl -fsSL https://sentinel.dev/install.sh | sh && sentinel scan --manifest Cargo.toml
+curl -fsSL https://sentinel.dev/install.sh | sh && sentinel scan --path .
 ```
 
 Structural hashing turns "trust but verify" into "verify before trust."
+
+[Read more about Sentinel's detection strategy →](https://github.com/org-sentinel-ai/sentinel-platform/blob/main/STRATEGY.md)
