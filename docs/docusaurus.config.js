@@ -35,7 +35,11 @@ const config = {
           editUrl:
             "https://github.com/sentinel-ai/sentinel/tree/main/docs/",
         },
-        blog: false,
+        blog: {
+          showReadingTime: true,
+          routeBasePath: "blog",
+          postsPerPage: "ALL",
+        },
         theme: {
           customCss: require.resolve("./src/css/custom.css"),
         },
