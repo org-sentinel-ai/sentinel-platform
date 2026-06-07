@@ -1,0 +1,39 @@
+name: 'Sentinel Scan'
+description: 'Run the Sentinel AST scanner against discovered lockfiles'
+inputs:
+  path:
+    description: 'Path to scan for lockfiles'
+    required: false
+    default: '.'
+  fail-on:
+    description: 'Severity gate (LOW, MEDIUM, HIGH, CRITICAL)'
+    required: false
+    default: 'HIGH'
+  sbom-output:
+    description: 'Path to write CycloneDX SBOM JSON'
+    required: false
+    default: 'sentinel-sbom.json'
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: '1.23'
+
+    - name: Build sentinel scan CLI
+      shell: bash
+      run: |
+        cd ast-engine
+        go build -o /tmp/sentinel-scan ./cmd/scan
+
+    - name: Run sentinel scan
+      shell: bash
+      run: |
+        /tmp/sentinel-scan --path "${{ inputs.path }}" --fail-on "${{ inputs.fail-on }}" --sbom "${{ inputs.sbom-output }}" --no-osv
+
+    - name: Upload SBOM artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: sentinel-sbom
+        path: ${{ inputs.sbom-output }}

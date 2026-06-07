@@ -1,0 +1,18 @@
+name: Sentinel Self Scan
+
+on:
+  pull_request:
+    branches: [main, sen/p2-shift-left]
+  push:
+    branches: [main, sen/p2-shift-left]
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/sentinel-scan
+        with:
+          path: '.'
+          fail-on: 'HIGH'
+          sbom-output: 'sentinel-sbom.json'
