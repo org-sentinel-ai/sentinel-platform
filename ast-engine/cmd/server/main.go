@@ -12,6 +12,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/sentinel-ai/sentinel/ast-engine/internal/attestation"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/capabilities"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/deptree"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/maintainer"
@@ -170,6 +171,37 @@ func main() {
 				return
 			}
 			findings = append(findings, f...)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"findings":   findings,
+			"scanned_at": time.Now().UTC().Format(time.RFC3339),
+		})
+	})
+
+	// POST /v1/scan/sigstore — verify Sigstore attestation for an artifact.
+	mux.HandleFunc("/v1/scan/sigstore", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			ArtifactHash    string `json:"artifact_hash"`
+			ExpectedSigner  string `json:"expected_signer,omitempty"`
+			PreviousEntryID string `json:"previous_entry_id,omitempty"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON", http.StatusBadRequest)
+			return
+		}
+		if req.ArtifactHash == "" {
+			http.Error(w, "artifact_hash required", http.StatusBadRequest)
+			return
+		}
+		ac := attestation.New()
+		findings, err := ac.Check(req.ArtifactHash, req.ExpectedSigner, req.PreviousEntryID)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"findings":   findings,
