@@ -14,6 +14,7 @@ import (
 
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/capabilities"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/deptree"
+	"github.com/sentinel-ai/sentinel/ast-engine/internal/maintainer"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/parsers"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/registry"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/sir"
@@ -122,6 +123,54 @@ func main() {
 			return
 		}
 		findings := typosquat.ScanLockfile(tree)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"findings":   findings,
+			"scanned_at": time.Now().UTC().Format(time.RFC3339),
+		})
+	})
+
+	// POST /v1/scan/anomaly — scan a parsed lockfile for maintainer / freshness
+	// anomalies (dormant release, maintainer churn).
+	mux.HandleFunc("/v1/scan/anomaly", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Ecosystem       string `json:"ecosystem"`
+			LockfileName    string `json:"lockfile_name,omitempty"`
+			LockfileContent []byte `json:"lockfile_content,omitempty"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON", http.StatusBadRequest)
+			return
+		}
+		if req.Ecosystem == "" {
+			http.Error(w, "ecosystem required", http.StatusBadRequest)
+			return
+		}
+		var tree *deptree.DepTree
+		var err error
+		if req.LockfileName != "" && len(req.LockfileContent) > 0 {
+			tree, err = parsers.ParseByFilename(req.LockfileName, req.LockfileContent)
+		} else {
+			http.Error(w, "lockfile_name and lockfile_content required", http.StatusBadRequest)
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		mc := maintainer.New()
+		var findings []maintainer.Finding
+		for _, node := range tree.Nodes {
+			f, err := mc.CheckNode(node)
+			if err != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+				return
+			}
+			findings = append(findings, f...)
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"findings":   findings,
 			"scanned_at": time.Now().UTC().Format(time.RFC3339),
