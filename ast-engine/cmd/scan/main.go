@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -14,11 +15,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/attestation"
+	"github.com/sentinel-ai/sentinel/ast-engine/internal/capabilities"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/deptree"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/drift"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/maintainer"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/osv"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/parsers"
+	"github.com/sentinel-ai/sentinel/ast-engine/internal/registry"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/typosquat"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/vulndb"
 )
@@ -60,6 +63,10 @@ type finding struct {
 	Rule     string `json:"rule"`
 	Severity string `json:"severity"`
 	Details  string `json:"details,omitempty"`
+	// Linkage ties a static capability to the kernel syscalls the runtime
+	// agent attributes to this package and can kill — the cross-layer
+	// signal no pre-install-only or runtime-only tool can emit.
+	Linkage string `json:"linkage,omitempty"`
 }
 
 func runScan(cmd *cobra.Command, args []string) error {
@@ -163,7 +170,11 @@ func runScan(cmd *cobra.Command, args []string) error {
 			}
 		}
 
-		// Drift — best-effort for direct dependencies.
+		// Drift — best-effort for direct dependencies, diffed against the
+		// immediately-prior published version. Severity reflects the added
+		// capability (egress/spawn/eval gate at HIGH), and each finding
+		// carries the runtime-syscall linkage.
+		df, _ := registry.NewFetcher("")
 		for _, node := range tree.Nodes {
 			if !node.Direct {
 				continue
@@ -171,19 +182,35 @@ func runScan(cmd *cobra.Command, args []string) error {
 			if node.Ecosystem != deptree.EcosystemPyPI && node.Ecosystem != deptree.EcosystemNPM {
 				continue
 			}
-			deltas, err := drift.Drift(string(node.Ecosystem), node.Name, "", node.Version)
+			if df == nil {
+				break
+			}
+			prev, err := df.PreviousVersion(context.Background(), node)
+			if err != nil {
+				log.Printf("drift baseline %s: %v", node.Key(), err)
+				continue
+			}
+			if prev == "" {
+				continue // first release — nothing to diff against
+			}
+			deltas, err := drift.Drift(string(node.Ecosystem), node.Name, prev, node.Version)
 			if err != nil {
 				log.Printf("drift %s: %v", node.Key(), err)
 				continue
 			}
 			for _, d := range deltas {
+				if d.AddedIn == "" {
+					continue // only newly-added capabilities are a forward risk
+				}
+				cap := capabilities.Capability(d.Capability)
 				allFindings = append(allFindings, finding{
 					Source:   lf,
 					Package:  node.Name,
 					Version:  node.Version,
 					Rule:     "capability-drift",
-					Severity: "MEDIUM",
-					Details:  fmt.Sprintf("%s added=%s removed=%s", d.Capability, d.AddedIn, d.RemovedIn),
+					Severity: capabilities.DriftSeverity(cap),
+					Details:  fmt.Sprintf("added %s vs %s", d.Capability, prev),
+					Linkage:  capabilities.RuntimeLinkage(cap),
 				})
 			}
 		}
@@ -257,6 +284,9 @@ func runScan(cmd *cobra.Command, args []string) error {
 	} else {
 		for _, f := range allFindings {
 			fmt.Printf("[%s] %s %s@%s: %s\n", f.Severity, f.Source, f.Package, f.Version, f.Rule)
+			if f.Linkage != "" {
+				fmt.Printf("        ↳ %s\n", f.Linkage)
+			}
 		}
 		fmt.Printf("\n%d finding(s)\n", len(allFindings))
 	}
