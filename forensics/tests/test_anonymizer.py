@@ -1,9 +1,11 @@
+import json
 import os
 os.environ.setdefault("ANONYMIZER_HMAC_KEY", "unittest-key")
 
 from app.anonymizer import (
     anonymize_envelope,
     anonymize_ip,
+    anonymize_namespace,
     anonymize_package,
     anonymize_pod,
     anonymize_service,
@@ -83,3 +85,77 @@ def test_anonymize_envelope_full_walk():
     assert out["env"] == {"NODE_ENV": "<scrubbed>"}
     # original envelope untouched
     assert env["events"][0]["package_name"] == "evil"
+
+
+def test_anonymize_namespace_uses_uuidv5():
+    a = anonymize_namespace("prod-pii")
+    assert a == anonymize_namespace("prod-pii")
+    assert a.startswith("ns-")
+    assert anonymize_namespace("default") != a
+    assert anonymize_namespace(None) is None
+
+
+def test_anonymize_envelope_no_raw_entity_survives_anywhere():
+    """Fail-closed guarantee: no raw service / pod / package / namespace /
+    event-id string may appear anywhere in the scrubbed output, including
+    the free-text ``summary`` / ``blast_radius`` fields and the top-level
+    (flat control-plane) shape."""
+    env = {
+        "alert_id": "a1",
+        "tenant_id": "t1",
+        "severity": "CRITICAL",
+        # free-text fields the LLM reads — every referenced entity also
+        # appears as a structured field below, so the submap can scrub it.
+        "summary": "Outbound connect from payment-processing using evil-pkg in namespace prod-pii",
+        "blast_radius": "pod billing-7d6 in payment-processing reached an external host",
+        "events": [
+            {
+                "event_id": "evt-12345",
+                "timestamp": "2026-06-10T08:00:00Z",
+                "ecosystem": "pypi",
+                "package_name": "evil-pkg",
+                "package_version": "1.0",
+                "service_name": "payment-processing",
+                "namespace": "prod-pii",
+                "pod_name": "billing-7d6",
+                "dst_ip": "8.8.8.8",
+                "syscall_name": "connect",
+            }
+        ],
+    }
+    out = anonymize_envelope(env)
+    blob = json.dumps(out)
+    for raw in ("evil-pkg", "payment-processing", "prod-pii", "billing-7d6", "evt-12345"):
+        assert raw not in blob, f"raw entity leaked into scrubbed envelope: {raw}"
+
+    ev = out["events"][0]
+    assert ev["namespace"].startswith("ns-")
+    assert ev["event_id"].startswith("evt_")
+    # non-identifying fields preserved for the LLM's reasoning
+    assert ev["syscall_name"] == "connect"
+    assert ev["package_version"] == "1.0"
+    # free text scrubbed via the substitution map
+    assert "prod-pii" not in out["summary"]
+    assert "billing-7d6" not in out["blast_radius"]
+    # original envelope untouched
+    assert env["events"][0]["namespace"] == "prod-pii"
+    assert env["summary"].startswith("Outbound connect")
+
+
+def test_anonymize_envelope_flat_control_plane_shape():
+    """The Go control plane posts a FLAT envelope; entities at the root
+    must be scrubbed too, not just nested events."""
+    env = {
+        "alert_id": "a2",
+        "severity": "HIGH",
+        "service_name": "checkout",
+        "namespace": "prod",
+        "package_name": "requests",
+        "ecosystem": "pypi",
+        "dst_ip": "10.0.1.5",
+    }
+    out = anonymize_envelope(env)
+    assert out["service_name"].startswith("svc-")
+    assert out["namespace"].startswith("ns-")
+    assert out["package_name"].startswith("pypi:pkg_")
+    assert out["dst_ip"] == "10.0.0.0/8"
