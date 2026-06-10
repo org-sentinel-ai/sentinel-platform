@@ -209,6 +209,66 @@ func main() {
 		})
 	})
 
+	// POST /v1/scan/divergence — compare a published artifact to its upstream
+	// git tag (the xz-utils shape). Resolves the repo from registry metadata,
+	// fetches both trees, and returns the structural-divergence report.
+	mux.HandleFunc("/v1/scan/divergence", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Ecosystem string `json:"ecosystem"`
+			Name      string `json:"name"`
+			Version   string `json:"version"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON", http.StatusBadRequest)
+			return
+		}
+		if req.Ecosystem == "" || req.Name == "" || req.Version == "" {
+			http.Error(w, "ecosystem, name, version required", http.StatusBadRequest)
+			return
+		}
+		node := deptree.Node{Ecosystem: deptree.Ecosystem(req.Ecosystem), Name: req.Name, Version: req.Version}
+		repoURL, err := fetcher.RepoURL(r.Context(), node)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		if repoURL == "" {
+			writeJSON(w, http.StatusOK, map[string]any{"resolved": false, "reason": "no upstream repo in registry metadata"})
+			return
+		}
+		gitDir, err := fetcher.FetchGitTag(r.Context(), node, repoURL)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		if gitDir == "" {
+			writeJSON(w, http.StatusOK, map[string]any{"resolved": false, "reason": "no matching git tag", "repo_url": repoURL})
+			return
+		}
+		pubDir, err := fetcher.Fetch(r.Context(), node)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		rep, err := sir.SourceDivergence(pubDir, gitDir, false)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"resolved":         true,
+			"repo_url":         repoURL,
+			"matches":          rep.Matches,
+			"suspicious_files": rep.SuspiciousFiles,
+			"suspicious_score": rep.SuspiciousScore,
+			"scanned_at":       time.Now().UTC().Format(time.RFC3339),
+		})
+	})
+
 	// POST /v1/lockfile/parse — parse a raw lockfile into a normalised DepTree.
 	// Routing precedence: explicit ?ecosystem= query param (gomod, maven, cargo,
 	// pypi, npm), else fall back to filename-based dispatch.

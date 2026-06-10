@@ -23,17 +23,19 @@ import (
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/osv"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/parsers"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/registry"
+	"github.com/sentinel-ai/sentinel/ast-engine/internal/sir"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/typosquat"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/vulndb"
 )
 
 var (
-	scanPath    string
-	jsonOut     bool
-	sbomPath    string
-	failOn      string
-	noOSV       bool
-	commentPath string
+	scanPath        string
+	jsonOut         bool
+	sbomPath        string
+	failOn          string
+	noOSV           bool
+	commentPath     string
+	checkDivergence bool
 )
 
 // sevOrder ranks severities for gating and comment sorting.
@@ -51,6 +53,7 @@ func main() {
 	root.Flags().StringVar(&failOn, "fail-on", "HIGH", "exit 1 if any finding >= severity (LOW|MEDIUM|HIGH|CRITICAL)")
 	root.Flags().BoolVar(&noOSV, "no-osv", false, "skip OSV vulnerability lookup")
 	root.Flags().StringVar(&commentPath, "comment", "", "write a GitHub-flavored markdown PR comment to path")
+	root.Flags().BoolVar(&checkDivergence, "check-divergence", false, "compare published artifacts to their git tag (xz-utils shape); network-heavy")
 
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
@@ -243,6 +246,27 @@ func runScan(cmd *cobra.Command, args []string) error {
 				})
 			}
 		}
+
+		// Structural divergence — opt-in (network-heavy): fetch the upstream
+		// git tag and compare it to the published artifact. Catches the
+		// xz-utils shape (payload in the tarball, absent from the tag) that a
+		// registry-trusting scanner cannot see.
+		if checkDivergence {
+			if df, _ := registry.NewFetcher(""); df != nil {
+				for _, node := range tree.Nodes {
+					if !node.Direct {
+						continue
+					}
+					if node.Ecosystem != deptree.EcosystemPyPI && node.Ecosystem != deptree.EcosystemNPM {
+						continue
+					}
+					f := divergenceFinding(df, lf, node)
+					if f != nil {
+						allFindings = append(allFindings, *f)
+					}
+				}
+			}
+		}
 	}
 
 	// Add vulnerabilities to SBOM.
@@ -310,6 +334,58 @@ func runScan(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("gate failed: finding >= %s", failOn)
 	}
 	return nil
+}
+
+// divergenceFinding resolves a package's upstream git tag, compares it to the
+// published artifact, and returns a finding when the trees structurally
+// diverge above the alert threshold. Best-effort: any resolution failure
+// (no repo metadata, no matching tag, fetch error) yields nil, not an error.
+func divergenceFinding(df *registry.Fetcher, lf string, node deptree.Node) *finding {
+	ctx := context.Background()
+	repoURL, err := df.RepoURL(ctx, node)
+	if err != nil || repoURL == "" {
+		if err != nil {
+			log.Printf("divergence repo %s: %v", node.Key(), err)
+		}
+		return nil
+	}
+	gitDir, err := df.FetchGitTag(ctx, node, repoURL)
+	if err != nil || gitDir == "" {
+		if err != nil {
+			log.Printf("divergence gittag %s: %v", node.Key(), err)
+		}
+		return nil
+	}
+	pubDir, err := df.Fetch(ctx, node)
+	if err != nil {
+		log.Printf("divergence fetch %s: %v", node.Key(), err)
+		return nil
+	}
+	rep, err := sir.SourceDivergence(pubDir, gitDir, false)
+	if err != nil {
+		log.Printf("divergence %s: %v", node.Key(), err)
+		return nil
+	}
+	if rep.Matches || rep.SuspiciousScore < 0.5 {
+		return nil
+	}
+	sev := "MEDIUM"
+	if rep.SuspiciousScore >= 1.0 {
+		sev = "HIGH"
+	}
+	preview := rep.SuspiciousFiles
+	if len(preview) > 3 {
+		preview = preview[:3]
+	}
+	return &finding{
+		Source:   lf,
+		Package:  node.Name,
+		Version:  node.Version,
+		Rule:     "structural-divergence",
+		Severity: sev,
+		Details: fmt.Sprintf("published artifact diverges from git tag (score %.1f): %s",
+			rep.SuspiciousScore, strings.Join(preview, ", ")),
+	}
 }
 
 func discoverLockfiles(root string) ([]string, error) {

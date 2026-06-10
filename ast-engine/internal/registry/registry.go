@@ -31,6 +31,16 @@ type Fetcher struct {
 	// at a local server; empty means the public registry.
 	IndexBasePyPI string
 	IndexBaseNPM  string
+	// GitHubArchiveBase lets tests point git-tag archive fetches at a local
+	// server; empty means https://github.com.
+	GitHubArchiveBase string
+}
+
+func (f *Fetcher) githubArchiveBase() string {
+	if f.GitHubArchiveBase != "" {
+		return f.GitHubArchiveBase
+	}
+	return "https://github.com"
 }
 
 func (f *Fetcher) pypiIndexBase() string {

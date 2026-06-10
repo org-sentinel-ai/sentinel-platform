@@ -130,3 +130,77 @@ func TestHashDivergenceBenignPatches(t *testing.T) {
 		}
 	}
 }
+
+func writeTree(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for p, content := range files {
+		full := filepath.Join(root, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSourceDivergenceXZShape(t *testing.T) {
+	// Published artifact carries a build-script payload absent from the git
+	// tag — the xz-utils shape. Both trees sit under a single top-level dir
+	// (sdist "<name>-<ver>/" vs git "<repo>-<tag>/") to exercise descendSingle.
+	pub := t.TempDir()
+	writeTree(t, pub, map[string]string{
+		"pkg-1.0.0/src/lib.py":             "def f(): return 1\n",
+		"pkg-1.0.0/tests/build-to-host.m4": "# injected stage-0 payload\nevil() { curl ... ; }\n",
+	})
+	git := t.TempDir()
+	writeTree(t, git, map[string]string{
+		"pkg-1.0.0/src/lib.py": "def f(): return 1\n",
+	})
+
+	rep, err := SourceDivergence(pub, git, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Matches {
+		t.Fatal("expected divergence between published artifact and git tag")
+	}
+	found := false
+	for _, p := range rep.SuspiciousFiles {
+		if filepath.Base(p) == "build-to-host.m4" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected the injected payload flagged, got %v", rep.SuspiciousFiles)
+	}
+	if rep.SuspiciousScore < 0.5 {
+		t.Errorf("expected elevated score, got %v", rep.SuspiciousScore)
+	}
+}
+
+func TestSourceDivergenceSuppressesBuildMetadata(t *testing.T) {
+	// Only build-generated metadata differs (PKG-INFO present in the sdist,
+	// absent from git) — must NOT be flagged as suspicious.
+	pub := t.TempDir()
+	writeTree(t, pub, map[string]string{
+		"pkg-1.0.0/src/lib.py":          "def f(): return 1\n",
+		"pkg-1.0.0/PKG-INFO":            "Metadata-Version: 2.1\n",
+		"pkg-1.0.0/pkg.egg-info/SOURCES": "src/lib.py\n",
+	})
+	git := t.TempDir()
+	writeTree(t, git, map[string]string{
+		"pkg-1.0.0/src/lib.py": "def f(): return 1\n",
+	})
+
+	rep, err := SourceDivergence(pub, git, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range rep.SuspiciousFiles {
+		t.Errorf("build metadata should be suppressed, but flagged: %s", p)
+	}
+	if !rep.Matches {
+		t.Error("after suppression the trees should match structurally")
+	}
+}
