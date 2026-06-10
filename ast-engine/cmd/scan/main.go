@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/CycloneDX/cyclonedx-go"
@@ -27,12 +28,16 @@ import (
 )
 
 var (
-	scanPath string
-	jsonOut  bool
-	sbomPath string
-	failOn   string
-	noOSV    bool
+	scanPath    string
+	jsonOut     bool
+	sbomPath    string
+	failOn      string
+	noOSV       bool
+	commentPath string
 )
+
+// sevOrder ranks severities for gating and comment sorting.
+var sevOrder = map[string]int{"LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
 
 func main() {
 	root := &cobra.Command{
@@ -45,6 +50,7 @@ func main() {
 	root.Flags().StringVar(&sbomPath, "sbom", "", "write CycloneDX 1.5 SBOM to path")
 	root.Flags().StringVar(&failOn, "fail-on", "HIGH", "exit 1 if any finding >= severity (LOW|MEDIUM|HIGH|CRITICAL)")
 	root.Flags().BoolVar(&noOSV, "no-osv", false, "skip OSV vulnerability lookup")
+	root.Flags().StringVar(&commentPath, "comment", "", "write a GitHub-flavored markdown PR comment to path")
 
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
@@ -274,6 +280,14 @@ func runScan(cmd *cobra.Command, args []string) error {
 		log.Printf("SBOM written to %s", sbomPath)
 	}
 
+	// PR comment.
+	if commentPath != "" {
+		if err := os.WriteFile(commentPath, []byte(renderComment(allFindings, failOn)), 0o644); err != nil {
+			return fmt.Errorf("write comment: %w", err)
+		}
+		log.Printf("PR comment written to %s", commentPath)
+	}
+
 	// Output findings.
 	if jsonOut {
 		out, _ := json.MarshalIndent(scanResult{
@@ -329,16 +343,71 @@ func discoverLockfiles(root string) ([]string, error) {
 }
 
 func shouldFail(findings []finding, threshold string) bool {
-	order := map[string]int{"LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
-	thr, ok := order[strings.ToUpper(threshold)]
+	thr, ok := sevOrder[strings.ToUpper(threshold)]
 	if !ok {
 		thr = 3 // default HIGH
 	}
 	for _, f := range findings {
-		sev, ok := order[strings.ToUpper(f.Severity)]
+		sev, ok := sevOrder[strings.ToUpper(f.Severity)]
 		if ok && sev >= thr {
 			return true
 		}
 	}
 	return false
+}
+
+// commentMarker lets the GitHub Action find and update its own comment
+// instead of posting a new one on every push.
+const commentMarker = "<!-- sentinel-scan -->"
+
+// renderComment builds the GitHub-flavored markdown PR comment. It leads with
+// the runtime-enforcement preview — the capability→syscall→kill linkage that
+// a registry-only scanner (Socket/Snyk) cannot produce, because it never
+// resolves the syscall to the package.
+func renderComment(findings []finding, gate string) string {
+	var b strings.Builder
+	b.WriteString(commentMarker + "\n")
+	b.WriteString("## 🛡️ Sentinel supply-chain scan\n\n")
+
+	if len(findings) == 0 {
+		b.WriteString("No supply-chain findings. ✅\n")
+		return b.String()
+	}
+
+	sorted := make([]finding, len(findings))
+	copy(sorted, findings)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		return sevOrder[strings.ToUpper(sorted[i].Severity)] > sevOrder[strings.ToUpper(sorted[j].Severity)]
+	})
+
+	fmt.Fprintf(&b, "**%d finding(s)** — gate: `%s`\n\n", len(findings), strings.ToUpper(gate))
+	b.WriteString("| Severity | Package | Rule | Detail |\n|---|---|---|---|\n")
+	for _, f := range sorted {
+		pkg := f.Package
+		if f.Version != "" {
+			pkg += "@" + f.Version
+		}
+		detail := strings.ReplaceAll(f.Details, "|", "\\|")
+		fmt.Fprintf(&b, "| %s | `%s` | %s | %s |\n", f.Severity, pkg, f.Rule, detail)
+	}
+
+	var linked []finding
+	for _, f := range sorted {
+		if f.Linkage != "" {
+			linked = append(linked, f)
+		}
+	}
+	if len(linked) > 0 {
+		b.WriteString("\n### ⚡ Runtime enforcement preview\n")
+		b.WriteString("These packages gained capabilities that Sentinel's in-cluster agent attributes to the package and **kills at the kernel** if they fire in production:\n\n")
+		for _, f := range linked {
+			pkg := f.Package
+			if f.Version != "" {
+				pkg += "@" + f.Version
+			}
+			fmt.Fprintf(&b, "- **%s** — %s\n", pkg, f.Linkage)
+		}
+		b.WriteString("\n> Unlike registry-only scanners, Sentinel links the package to the syscall and blocks it at runtime. Merge with caution.\n")
+	}
+	return b.String()
 }

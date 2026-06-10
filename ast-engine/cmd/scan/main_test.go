@@ -87,3 +87,40 @@ func TestShouldFail(t *testing.T) {
 		t.Error("CRITICAL should fail HIGH gate")
 	}
 }
+
+func TestRenderCommentLinkageCTA(t *testing.T) {
+	findings := []finding{
+		{Source: "requirements.txt", Package: "evil", Version: "1.2.0", Rule: "capability-drift",
+			Severity: "HIGH", Details: "added NETWORK_EGRESS vs 1.1.0",
+			Linkage: "NETWORK_EGRESS → runtime syscalls connect/sendto/sendmsg (package-attributed, killable via BPF LSM)"},
+		{Source: "requirements.txt", Package: "lodash", Version: "4.17.20", Rule: "GHSA-xxxx",
+			Severity: "LOW"},
+	}
+	md := renderComment(findings, "HIGH")
+
+	for _, want := range []string{
+		commentMarker,
+		"Sentinel supply-chain scan",
+		"`evil@1.2.0`",
+		"Runtime enforcement preview",
+		"connect/sendto/sendmsg",
+		"kills at the kernel",
+		"blocks it at runtime",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("comment missing %q\n---\n%s", want, md)
+		}
+	}
+
+	// HIGH must sort above LOW in the table.
+	if strings.Index(md, "evil@1.2.0") > strings.Index(md, "lodash@4.17.20") {
+		t.Error("HIGH finding should sort above LOW")
+	}
+}
+
+func TestRenderCommentClean(t *testing.T) {
+	md := renderComment(nil, "HIGH")
+	if !strings.Contains(md, commentMarker) || !strings.Contains(md, "No supply-chain findings") {
+		t.Errorf("clean comment unexpected:\n%s", md)
+	}
+}
