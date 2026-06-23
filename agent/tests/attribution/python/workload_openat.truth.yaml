@@ -1,0 +1,13 @@
+# Ground truth for workload_openat.py (SEN-45 Python attribution).
+# See workload_connect.truth.yaml for the schema description.
+workload: workload_openat.py
+description: >
+  One openat(2)-for-write issued from inside PyYAML while dumping a
+  document.  Attributed to the yaml package via the site-packages walk.
+expected:
+  - ecosystem: python
+    package: yaml
+    version: "6.0.1"
+    source_file: /opt/attrbench/python/.venv/lib/python3.11/site-packages/yaml/__init__.py
+    line: 253
+    syscall: openat

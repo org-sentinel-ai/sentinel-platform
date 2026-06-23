@@ -1,0 +1,56 @@
+# Reference CI job spec for the Wedge-1 package→syscall attribution
+# benchmark (SEN-45). Kept in the harness dir, NOT in .github/workflows/,
+# so it does not run until the kernel-matrix CI infrastructure (SEN-11)
+# lands. When SEN-11 is ready, move this file to
+# .github/workflows/attribution-accuracy.yml.
+#
+# Requires a real Linux kernel (eBPF + CAP_BPF/CAP_PERFMON/CAP_SYS_PTRACE)
+# — GitHub's ubuntu-24.04 runner ships kernel 6.6+.
+name: attribution-accuracy
+
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: "0 6 * * 1" # weekly burndown snapshot for Bet 1
+
+permissions:
+  contents: read
+
+jobs:
+  attrbench:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Kernel sanity
+        run: |
+          uname -r
+          test "$(uname -s)" = "Linux"
+
+      - name: Install runtime toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-venv nodejs npm golang-go \
+            default-jdk build-essential
+          # Kotlin for the SEN-46 JVM fixture
+          curl -s https://get.sdkman.io | bash
+          source "$HOME/.sdkman/bin/sdkman-init.sh"
+          sdk install kotlin
+
+      - name: Build the Sentinel agent
+        run: cargo build --release -p sentinel-agent
+        working-directory: agent
+
+      - name: Run attribution benchmark (capture + gate)
+        env:
+          ATTRBENCH_GATE: "0.95"
+          SENTINEL_AGENT_BIN: ${{ github.workspace }}/agent/target/release/sentinel-agent
+        run: ./run.sh --ci | tee attrbench-accuracy.txt
+        working-directory: agent/tests/attribution
+
+      - name: Upload accuracy report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: attrbench-accuracy
+          path: agent/tests/attribution/attrbench-accuracy.txt

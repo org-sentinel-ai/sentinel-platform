@@ -1,0 +1,13 @@
+# Ground truth for workload_openat.c (SEN-45 native attribution).
+# Schema: see ../python/workload_connect.truth.yaml.
+workload: workload_openat.c
+description: >
+  One openat(2)-for-write issued directly from main() of a compiled C
+  binary. Attributed by its own pinned GNU build-id.
+expected:
+  - ecosystem: native
+    package: 0badc0de0badc0de0badc0de0badc0de0badc0de
+    version: ""
+    source_file: /opt/attrbench/native/workload_openat
+    line: 0
+    syscall: openat

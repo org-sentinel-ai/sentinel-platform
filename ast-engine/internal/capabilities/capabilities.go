@@ -109,6 +109,62 @@ var rules = []signalRule{
 	{DynamicEval, regexp.MustCompile(`\bnew\s+Function\s*\(`), []string{".js", ".ts", ".mjs", ".cjs"}},
 	{DynamicEval, regexp.MustCompile(`\bFunction\s*\(['"]`), []string{".js", ".ts", ".mjs", ".cjs"}},
 	{DynamicEval, regexp.MustCompile(`\b(vm|node:vm)\.run`), []string{".js", ".ts", ".mjs", ".cjs"}},
+
+	// ---------------------------------------------------------------------
+	// Java (.java).  Tree-sitter (smacker/go-tree-sitter/java) was evaluated
+	// but its CGO grammar build is unreliable in the offline CI sandbox, so
+	// Java uses the same conservative source-level signalRule style as py/js
+	// — matched against import statements and well-known sink call sites.
+	// ---------------------------------------------------------------------
+	// NETWORK_EGRESS
+	{NetworkEgress, regexp.MustCompile(`(?m)^\s*import\s+java\.net\.`), []string{".java"}},
+	{NetworkEgress, regexp.MustCompile(`(?m)^\s*import\s+java\.net\.http\.`), []string{".java"}},
+	{NetworkEgress, regexp.MustCompile(`(?m)^\s*import\s+javax\.net\.`), []string{".java"}},
+	{NetworkEgress, regexp.MustCompile(`\b(HttpClient|HttpURLConnection|Socket|ServerSocket|DatagramSocket)\b`), []string{".java"}},
+	{NetworkEgress, regexp.MustCompile(`(?m)^\s*import\s+okhttp3\.`), []string{".java"}},
+	// FILE_WRITE
+	{FileWrite, regexp.MustCompile(`\b(FileOutputStream|FileWriter|BufferedWriter|RandomAccessFile)\b`), []string{".java"}},
+	{FileWrite, regexp.MustCompile(`\bFiles\.(write|newOutputStream|newBufferedWriter|createFile)\b`), []string{".java"}},
+	// PROCESS_SPAWN
+	{ProcessSpawn, regexp.MustCompile(`\b(ProcessBuilder)\b`), []string{".java"}},
+	{ProcessSpawn, regexp.MustCompile(`\bRuntime\.getRuntime\s*\(\s*\)\s*\.exec\b`), []string{".java"}},
+	// CRYPTO_PRIMITIVE
+	{CryptoPrimitive, regexp.MustCompile(`(?m)^\s*import\s+java\.security\.`), []string{".java"}},
+	{CryptoPrimitive, regexp.MustCompile(`(?m)^\s*import\s+javax\.crypto\.`), []string{".java"}},
+	{CryptoPrimitive, regexp.MustCompile(`\b(MessageDigest|Cipher|KeyGenerator|Mac|Signature)\.getInstance\b`), []string{".java"}},
+	// ENV_READ
+	{EnvRead, regexp.MustCompile(`\bSystem\.getenv\b`), []string{".java"}},
+	{EnvRead, regexp.MustCompile(`\bProcessHandle\.current\s*\(\s*\)\s*\.info\b`), []string{".java"}},
+	// DYNAMIC_EVAL — reflection + JS scripting engines are Java's eval analogue.
+	{DynamicEval, regexp.MustCompile(`\bClass\.forName\b`), []string{".java"}},
+	{DynamicEval, regexp.MustCompile(`(?m)^\s*import\s+javax\.script\.`), []string{".java"}},
+	{DynamicEval, regexp.MustCompile(`\bScriptEngineManager\b`), []string{".java"}},
+	{DynamicEval, regexp.MustCompile(`\b\.getDeclaredMethod\s*\(`), []string{".java"}},
+
+	// ---------------------------------------------------------------------
+	// Rust (.rs).  Same rationale as Java: tree-sitter's CGO grammar build
+	// is not dependable offline, so Rust is classified by source-level rules
+	// over `use` paths and fully-qualified sink calls.
+	// ---------------------------------------------------------------------
+	// NETWORK_EGRESS
+	{NetworkEgress, regexp.MustCompile(`(?m)^\s*use\s+std::net\b`), []string{".rs"}},
+	{NetworkEgress, regexp.MustCompile(`\bstd::net::(TcpStream|TcpListener|UdpSocket)\b`), []string{".rs"}},
+	{NetworkEgress, regexp.MustCompile(`(?m)^\s*use\s+(reqwest|hyper|tokio::net|ureq)\b`), []string{".rs"}},
+	// FILE_WRITE
+	{FileWrite, regexp.MustCompile(`\bstd::fs::(write|create|OpenOptions)\b`), []string{".rs"}},
+	{FileWrite, regexp.MustCompile(`\bFile::create\b`), []string{".rs"}},
+	{FileWrite, regexp.MustCompile(`\.write_all\s*\(`), []string{".rs"}},
+	// PROCESS_SPAWN
+	{ProcessSpawn, regexp.MustCompile(`(?m)^\s*use\s+std::process\b`), []string{".rs"}},
+	{ProcessSpawn, regexp.MustCompile(`\b(Command|process::Command)::new\b`), []string{".rs"}},
+	// CRYPTO_PRIMITIVE
+	{CryptoPrimitive, regexp.MustCompile(`(?m)^\s*use\s+(ring|openssl|sha2|sha1|md5|aes|hmac|rsa|sodiumoxide)\b`), []string{".rs"}},
+	// ENV_READ
+	{EnvRead, regexp.MustCompile(`\bstd::env::(var|vars|var_os)\b`), []string{".rs"}},
+	{EnvRead, regexp.MustCompile(`(?m)^\s*use\s+std::env\b`), []string{".rs"}},
+	// DYNAMIC_EVAL — dynamic library loading is Rust's closest analogue.
+	{DynamicEval, regexp.MustCompile(`(?m)^\s*use\s+libloading\b`), []string{".rs"}},
+	{DynamicEval, regexp.MustCompile(`\bLibrary::(new|open)\b`), []string{".rs"}},
 }
 
 // Classifier scans a source tree and emits a CapabilitySet, optionally
@@ -164,6 +220,11 @@ func (c *Classifier) Scan(node deptree.Node, dir string) (CapabilitySet, error) 
 		if err != nil {
 			return nil
 		}
+		if ext == ".go" {
+			// Go is classified structurally via go/parser; see goast.go.
+			scanGoSource(data, caps)
+			return nil
+		}
 		for _, r := range rules {
 			if caps[r.cap] {
 				continue // already matched somewhere
@@ -192,6 +253,11 @@ func (c *Classifier) Scan(node deptree.Node, dir string) (CapabilitySet, error) 
 func ScanBytes(ext string, data []byte) CapabilitySet {
 	caps := CapabilitySet{}
 	ext = strings.ToLower(ext)
+	if ext == ".go" {
+		// Go is classified structurally via go/parser; see goast.go.
+		scanGoSource(data, caps)
+		return caps
+	}
 	for _, r := range rules {
 		if caps[r.cap] {
 			continue
@@ -208,7 +274,7 @@ func ScanBytes(ext string, data []byte) CapabilitySet {
 
 func isInterestingExt(ext string) bool {
 	switch ext {
-	case ".py", ".js", ".ts", ".mjs", ".cjs", ".jsx", ".tsx":
+	case ".py", ".js", ".ts", ".mjs", ".cjs", ".jsx", ".tsx", ".go", ".java", ".rs":
 		return true
 	}
 	return false

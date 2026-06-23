@@ -1,0 +1,20 @@
+# Ground truth for workload_connect.c (SEN-45 native attribution).
+# Schema: see ../python/workload_connect.truth.yaml.
+#
+# For native binaries there is no package manager, so the agent uses the
+# GNU build-id as the package identity. The launcher links the binary
+# with a PINNED --build-id so this value is deterministic; `version` is
+# therefore the build-id-derived identity too (kept equal to package for
+# native, matching the resolver which has no separate version source).
+workload: workload_connect.c
+description: >
+  One outbound connect() issued directly from main() of a compiled C
+  binary. Frame-pointer unwound and resolved via ELF symbol table;
+  attributed by GNU build-id.
+expected:
+  - ecosystem: native
+    package: deadbeefcafef00ddeadbeefcafef00ddeadbeef
+    version: ""
+    source_file: /opt/attrbench/native/workload_connect
+    line: 0
+    syscall: tcp_connect

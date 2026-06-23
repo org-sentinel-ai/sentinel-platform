@@ -1,0 +1,23 @@
+# Ground truth for ApiClient.kt (SEN-46 Kotlin/JVM attribution).
+# Schema mirrors agent/tests/attribution/node/workload_connect.truth.yaml.
+#
+# The connect() is issued from a `suspend fun fetch` in package
+# `com.example.net`.  Kotlin compiles the suspend body into a
+# continuation state machine, so the JVM frame the agent observes is
+# `com.example.net.ApiClient$fetch$1.invokeSuspend` (with the compiler's
+# injected `kotlin.jvm.internal.Intrinsics` null-checks nearby).  The
+# SEN-46 resolver strips the synthetic `$fetch$1` suffix and reports the
+# DECLARED package + recovered function name.
+workload: src/main/kotlin/com/example/net/ApiClient.kt
+description: >
+  One outbound connect() issued from a Kotlin `suspend fun` in
+  com.example.net.  Resolved from the JVMTI perf-map symbol with the
+  synthetic continuation class stripped back to the declaring package.
+expected:
+  - ecosystem: jvm
+    package: com.example.net
+    class: com.example.net.ApiClient
+    method: fetch
+    source_file: ApiClient.kt
+    synthetic: false
+    syscall: tcp_connect

@@ -1,0 +1,16 @@
+# Ground truth for workload_exec.go (SEN-45 Go attribution).
+# Schema: see ../python/workload_connect.truth.yaml.
+#
+# Stdlib-attribution case: the owning package is os/exec, version is the
+# Go toolchain version from .go.buildinfo.
+workload: workload_exec.go
+description: >
+  One execve() issued from the Go stdlib os/exec package. Verifies
+  stdlib package attribution alongside the third-party module case.
+expected:
+  - ecosystem: go
+    package: os/exec
+    version: go1.23
+    source_file: /opt/attrbench/go/workload_exec
+    line: 0
+    syscall: execve

@@ -216,7 +216,7 @@ These appear in the PRD as future work but are explicitly **out of scope** in th
 - Neo4j or any custom graph store (Postgres CTEs are sufficient)
 - What-If Simulator ML-based latency prediction (heuristic +5ms/hop is sufficient)
 - 100k-node graph rendering (1k-node WebGPU target is sufficient)
-- Sentinel-IR tree-sitter source-level call-graph analysis for Go/Java/Rust (lockfile parsing is implemented; the deferred work is tree-sitter parsing of package source and capability classification for those ecosystems)
+- Full inter-procedural tree-sitter call-graph analysis for Go/Java/Rust (source-level **capability classification** for these ecosystems now ships — Go via the stdlib `go/parser` AST walk, Java/Rust via the same conservative `signalRule` source rules used for PyPI/NPM; the deferred work is the deeper tree-sitter taint/call-graph dataflow, not capability presence)
 - Multi-tenant SaaS beyond the current scaffold (single-tenant in-cluster is the current focus)
 
 ## Read these before non-trivial work

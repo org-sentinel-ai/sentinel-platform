@@ -46,7 +46,16 @@ func main() {
 
 	mux.HandleFunc("/v1/capabilities", func(w http.ResponseWriter, r *http.Request) {
 		eco := r.URL.Query().Get("ecosystem")
+		// Accept both `name` (documented public API, EXAMPLES.md) and
+		// `package` (sent by the control-plane drift client,
+		// control-plane/internal/drift/detector.go). Historically the
+		// handler only read `name`, so drift's capability lookup silently
+		// returned empty for every ecosystem — the param name was the
+		// single biggest gate on the end-to-end capability-drift wedge.
 		name := r.URL.Query().Get("name")
+		if name == "" {
+			name = r.URL.Query().Get("package")
+		}
 		version := r.URL.Query().Get("version")
 		if eco == "" || name == "" || version == "" {
 			http.Error(w, "ecosystem, name, version required", http.StatusBadRequest)

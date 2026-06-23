@@ -1,0 +1,15 @@
+# Ground truth for workload_scoped.js (SEN-45 Node.js attribution).
+# Schema: see ../python/workload_connect.truth.yaml.
+#
+# Exercises the scoped-package (`@scope/name`) extraction path.
+workload: workload_scoped.js
+description: >
+  One outbound connect() issued from @redis/client's socket layer.
+  Validates that scoped node_modules packages are kept whole.
+expected:
+  - ecosystem: nodejs
+    package: "@redis/client"
+    version: 1.5.14
+    source_file: /opt/attrbench/node/node_modules/@redis/client/dist/lib/client/socket.js
+    line: 0
+    syscall: tcp_connect
