@@ -5,6 +5,9 @@ package sentinel.v1;
 option go_package = "github.com/sentinel-ai/sentinel/proto/sentinel/v1;sentinelv1";
 
 import "google/protobuf/timestamp.proto";
+// Service.observed_capabilities references Event.Capability, defined in
+// event.proto — it must be imported or protoc fails to resolve the type.
+import "sentinel/v1/event.proto";
 
 message Service {
   string service_id = 1;
