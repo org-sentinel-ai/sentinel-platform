@@ -9,6 +9,7 @@ import (
 	"github.com/sentinel-ai/sentinel/control-plane/internal/policies"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	dfake "k8s.io/client-go/dynamic/fake"
 )
 
@@ -88,7 +89,15 @@ func TestIsCRDManaged(t *testing.T) {
 
 func TestControllerRunWithFakeClient(t *testing.T) {
 	scheme := runtime.NewScheme()
-	client := dfake.NewSimpleDynamicClient(scheme)
+	// The controller LISTs every CRD it watches (controller.go gvrs). The
+	// fake dynamic client panics on a LIST whose list-kind it doesn't know,
+	// so register a list-kind for each watched resource.
+	gvrToListKind := map[schema.GroupVersionResource]string{
+		{Group: "sentinel.ai", Version: "v1", Resource: "sentinelpolicies"}:   "SentinelPolicyList",
+		{Group: "sentinel.ai", Version: "v1", Resource: "blastradiusbudgets"}: "BlastRadiusBudgetList",
+		{Group: "sentinel.ai", Version: "v1", Resource: "safepinpolicies"}:    "SafePinPolicyList",
+	}
+	client := dfake.NewSimpleDynamicClientWithCustomListKinds(scheme, gvrToListKind)
 
 	c := New(nil, nil, nil)
 	c.client = client

@@ -10,8 +10,18 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-func mustStartClickHouse(t *testing.T) (string, func()) {
+func mustStartClickHouse(t *testing.T) (addr string, cleanup func()) {
 	t.Helper()
+	// testcontainers v0.40 PANICS (rather than returning an error) when no
+	// Docker host is reachable — e.g. a dev laptop without rootless Docker.
+	// Recover so the test skips cleanly off-CI instead of crashing the
+	// whole package test binary. On CI (Docker present) this never fires.
+	cleanup = func() {}
+	defer func() {
+		if r := recover(); r != nil {
+			t.Skipf("docker / testcontainers unavailable: %v", r)
+		}
+	}()
 	ctx := context.Background()
 
 	req := testcontainers.ContainerRequest{
@@ -33,9 +43,9 @@ func mustStartClickHouse(t *testing.T) (string, func()) {
 
 	host, _ := container.Host(ctx)
 	port, _ := container.MappedPort(ctx, "9000")
-	addr := fmt.Sprintf("%s:%s", host, port.Port())
+	addr = fmt.Sprintf("%s:%s", host, port.Port())
 
-	cleanup := func() {
+	cleanup = func() {
 		_ = container.Terminate(ctx)
 	}
 	return addr, cleanup
