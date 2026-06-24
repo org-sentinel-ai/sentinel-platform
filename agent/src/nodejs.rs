@@ -58,10 +58,7 @@ pub struct PerfMapEntry {
 
 impl PerfMap {
     pub fn parse(content: &str) -> Self {
-        let mut entries: Vec<PerfMapEntry> = content
-            .lines()
-            .filter_map(parse_perf_line)
-            .collect();
+        let mut entries: Vec<PerfMapEntry> = content.lines().filter_map(parse_perf_line).collect();
         entries.sort_by_key(|e| e.addr);
         Self { entries }
     }
@@ -333,8 +330,7 @@ mod tests {
 
     #[test]
     fn extract_plain_node_modules_pkg() {
-        let sym =
-            "LazyCompile:*request /app/node_modules/axios/lib/core/Axios.js:42:7";
+        let sym = "LazyCompile:*request /app/node_modules/axios/lib/core/Axios.js:42:7";
         assert_eq!(extract_node_modules_package(sym), Some("axios".into()));
     }
 

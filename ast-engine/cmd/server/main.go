@@ -12,8 +12,10 @@ import (
 	"os"
 	"time"
 
+	"github.com/sentinel-ai/sentinel/ast-engine/internal/attestation"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/capabilities"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/deptree"
+	"github.com/sentinel-ai/sentinel/ast-engine/internal/maintainer"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/parsers"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/registry"
 	"github.com/sentinel-ai/sentinel/ast-engine/internal/sir"
@@ -87,6 +89,183 @@ func main() {
 			"candidate":   name,
 			"ecosystem":   eco,
 			"suggestions": suggestions,
+		})
+	})
+
+	// POST /v1/scan/typosquat — scan a parsed lockfile for typosquatting.
+	mux.HandleFunc("/v1/scan/typosquat", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Ecosystem       string `json:"ecosystem"`
+			LockfileName    string `json:"lockfile_name,omitempty"`
+			LockfileContent []byte `json:"lockfile_content,omitempty"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON", http.StatusBadRequest)
+			return
+		}
+		if req.Ecosystem == "" {
+			http.Error(w, "ecosystem required", http.StatusBadRequest)
+			return
+		}
+		var tree *deptree.DepTree
+		var err error
+		if req.LockfileName != "" && len(req.LockfileContent) > 0 {
+			tree, err = parsers.ParseByFilename(req.LockfileName, req.LockfileContent)
+		} else {
+			http.Error(w, "lockfile_name and lockfile_content required", http.StatusBadRequest)
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		findings := typosquat.ScanLockfile(tree)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"findings":   findings,
+			"scanned_at": time.Now().UTC().Format(time.RFC3339),
+		})
+	})
+
+	// POST /v1/scan/anomaly — scan a parsed lockfile for maintainer / freshness
+	// anomalies (dormant release, maintainer churn).
+	mux.HandleFunc("/v1/scan/anomaly", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Ecosystem       string `json:"ecosystem"`
+			LockfileName    string `json:"lockfile_name,omitempty"`
+			LockfileContent []byte `json:"lockfile_content,omitempty"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON", http.StatusBadRequest)
+			return
+		}
+		if req.Ecosystem == "" {
+			http.Error(w, "ecosystem required", http.StatusBadRequest)
+			return
+		}
+		var tree *deptree.DepTree
+		var err error
+		if req.LockfileName != "" && len(req.LockfileContent) > 0 {
+			tree, err = parsers.ParseByFilename(req.LockfileName, req.LockfileContent)
+		} else {
+			http.Error(w, "lockfile_name and lockfile_content required", http.StatusBadRequest)
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		mc := maintainer.New()
+		var findings []maintainer.Finding
+		for _, node := range tree.Nodes {
+			f, err := mc.CheckNode(node)
+			if err != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+				return
+			}
+			findings = append(findings, f...)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"findings":   findings,
+			"scanned_at": time.Now().UTC().Format(time.RFC3339),
+		})
+	})
+
+	// POST /v1/scan/sigstore — verify Sigstore attestation for an artifact.
+	mux.HandleFunc("/v1/scan/sigstore", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			ArtifactHash    string `json:"artifact_hash"`
+			ExpectedSigner  string `json:"expected_signer,omitempty"`
+			PreviousEntryID string `json:"previous_entry_id,omitempty"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON", http.StatusBadRequest)
+			return
+		}
+		if req.ArtifactHash == "" {
+			http.Error(w, "artifact_hash required", http.StatusBadRequest)
+			return
+		}
+		ac := attestation.New()
+		findings, err := ac.Check(req.ArtifactHash, req.ExpectedSigner, req.PreviousEntryID)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"findings":   findings,
+			"scanned_at": time.Now().UTC().Format(time.RFC3339),
+		})
+	})
+
+	// POST /v1/scan/divergence — compare a published artifact to its upstream
+	// git tag (the xz-utils shape). Resolves the repo from registry metadata,
+	// fetches both trees, and returns the structural-divergence report.
+	mux.HandleFunc("/v1/scan/divergence", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Ecosystem string `json:"ecosystem"`
+			Name      string `json:"name"`
+			Version   string `json:"version"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON", http.StatusBadRequest)
+			return
+		}
+		if req.Ecosystem == "" || req.Name == "" || req.Version == "" {
+			http.Error(w, "ecosystem, name, version required", http.StatusBadRequest)
+			return
+		}
+		node := deptree.Node{Ecosystem: deptree.Ecosystem(req.Ecosystem), Name: req.Name, Version: req.Version}
+		repoURL, err := fetcher.RepoURL(r.Context(), node)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		if repoURL == "" {
+			writeJSON(w, http.StatusOK, map[string]any{"resolved": false, "reason": "no upstream repo in registry metadata"})
+			return
+		}
+		gitDir, err := fetcher.FetchGitTag(r.Context(), node, repoURL)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		if gitDir == "" {
+			writeJSON(w, http.StatusOK, map[string]any{"resolved": false, "reason": "no matching git tag", "repo_url": repoURL})
+			return
+		}
+		pubDir, err := fetcher.Fetch(r.Context(), node)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		rep, err := sir.SourceDivergence(pubDir, gitDir, false)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"resolved":         true,
+			"repo_url":         repoURL,
+			"matches":          rep.Matches,
+			"suspicious_files": rep.SuspiciousFiles,
+			"suspicious_score": rep.SuspiciousScore,
+			"scanned_at":       time.Now().UTC().Format(time.RFC3339),
 		})
 	})
 

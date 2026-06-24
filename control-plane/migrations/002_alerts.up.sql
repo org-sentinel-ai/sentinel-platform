@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS alerts (
     labels JSONB
 );
 
-CREATE INDEX idx_alerts_created ON alerts(created_at DESC);
-CREATE INDEX idx_alerts_status ON alerts(status);
-CREATE INDEX idx_alerts_severity ON alerts(severity);
-CREATE INDEX idx_alerts_service ON alerts(service_name, namespace);
+CREATE INDEX IF NOT EXISTS idx_alerts_created ON alerts(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_alerts_status ON alerts(status);
+CREATE INDEX IF NOT EXISTS idx_alerts_severity ON alerts(severity);
+CREATE INDEX IF NOT EXISTS idx_alerts_service ON alerts(service_name, namespace);

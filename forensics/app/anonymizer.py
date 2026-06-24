@@ -91,38 +91,119 @@ def anonymize_service(name: str) -> str:
     return f"svc-{uuid.uuid5(_SENTINEL_NS, name)}"
 
 
+def anonymize_namespace(name: str | None) -> str | None:
+    """K8s namespaces leak environment classification (``prod-pii``)."""
+    if not name:
+        return None
+    return f"ns-{uuid.uuid5(_SENTINEL_NS, name)}"
+
+
+# Minimum raw-entity length we substitute into free text. Below this,
+# substring replacement risks mangling unrelated words.
+_MIN_SUBST_LEN = 3
+
+
+def _apply_submap(value: str, submap: Dict[str, str]) -> str:
+    """Replace every known raw entity in a free-text string with its token.
+
+    Longest raw value first so overlapping names (``api`` vs ``api-server``)
+    don't partially replace.
+    """
+    for raw in sorted(submap, key=len, reverse=True):
+        if len(raw) >= _MIN_SUBST_LEN and raw in value:
+            value = value.replace(raw, submap[raw])
+    return value
+
+
+def _deep_scrub_strings(obj: Any, submap: Dict[str, str]) -> Any:
+    """Recursively sweep every string so no raw entity survives anywhere.
+
+    Tokens are HMAC hex / UUIDs and never contain raw entity substrings,
+    so re-applying the map to already-tokenised values is idempotent.
+    """
+    if isinstance(obj, str):
+        return _apply_submap(obj, submap)
+    if isinstance(obj, dict):
+        return {k: _deep_scrub_strings(v, submap) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_deep_scrub_strings(v, submap) for v in obj]
+    return obj
+
+
+def _scrub_entity_fields(d: Dict[str, Any], submap: Dict[str, str]) -> Dict[str, Any]:
+    """Tokenise the tenant-identifying fields of one flat dict.
+
+    Handles both the nested per-event shape and the flat control-plane
+    envelope (where ``service_name`` / ``namespace`` / etc. sit at the
+    root). Every raw->token mapping is recorded in ``submap`` so the
+    free-text sweep can scrub ``summary`` / ``blast_radius`` afterwards.
+    """
+    out = dict(d)
+    if out.get("package_name"):
+        raw = str(out["package_name"])
+        tok = anonymize_package(out.get("ecosystem", "pypi"), raw)
+        out["package_name"] = tok
+        submap[raw] = tok
+    if out.get("service_name"):
+        raw = str(out["service_name"])
+        tok = anonymize_service(raw)
+        out["service_name"] = tok
+        submap[raw] = tok
+    if out.get("pod_name"):
+        raw = str(out["pod_name"])
+        tok = anonymize_pod(raw)
+        out["pod_name"] = tok
+        submap[raw] = tok
+    if out.get("namespace"):
+        raw = str(out["namespace"])
+        tok = anonymize_namespace(raw)
+        out["namespace"] = tok
+        submap[raw] = tok
+    if out.get("dst_ip"):
+        out["dst_ip"] = anonymize_ip(out["dst_ip"])
+    if out.get("dst_host"):
+        raw = str(out["dst_host"])
+        tok = hash_token(raw, "host")
+        out["dst_host"] = tok
+        submap[raw] = tok
+    if out.get("event_id"):
+        # Hash so an envelope keeps internal correlation but the raw
+        # correlation handle never reaches the LLM.
+        out["event_id"] = hash_token(str(out["event_id"]), "evt")
+    if isinstance(out.get("env"), dict):
+        out["env"] = {k: "<scrubbed>" for k in out["env"].keys()}
+    return out
+
+
 def anonymize_envelope(envelope: Dict[str, Any]) -> Dict[str, Any]:
     """Walk an alert envelope and return a deep-scrubbed copy.
 
-    The original payload is never mutated.  Unknown keys are passed
-    through as-is so the LLM still gets useful context.
+    Fail-closed: every tenant-identifying field is tokenised, then the
+    whole structure is swept once more so that no raw entity string
+    (service / pod / package / namespace / host) survives in any
+    free-text field (``summary``, ``blast_radius``) or unknown key. The
+    original payload is never mutated.
     """
-    out: Dict[str, Any] = dict(envelope)
+    submap: Dict[str, str] = {}
 
-    # Strip env-var values, retain keys.
-    if isinstance(out.get("env"), dict):
-        out["env"] = {k: "<scrubbed>" for k in out["env"].keys()}
+    # Top-level structured entities (the flat control-plane shape).
+    out = _scrub_entity_fields(envelope, submap)
 
+    # Nested per-event entities.
     events = out.get("events") or []
     scrubbed_events = []
     for ev in events:
         if not isinstance(ev, dict):
             continue
-        e = dict(ev)
-        if "package_name" in e:
-            ecosystem = e.get("ecosystem", "pypi")
-            e["package_name"] = anonymize_package(ecosystem, e["package_name"])
-        if e.get("service_name"):
-            e["service_name"] = anonymize_service(e["service_name"])
-        if e.get("pod_name"):
-            e["pod_name"] = anonymize_pod(e["pod_name"])
-        if e.get("dst_ip"):
-            e["dst_ip"] = anonymize_ip(e["dst_ip"])
-        if "env" in e and isinstance(e["env"], dict):
-            e["env"] = {k: "<scrubbed>" for k in e["env"].keys()}
-        scrubbed_events.append(e)
+        scrubbed_events.append(_scrub_entity_fields(ev, submap))
     if events:
         out["events"] = scrubbed_events
+
+    # Second pass: now that the substitution map is complete, sweep all
+    # remaining strings (free text + unknown keys) for residual raw
+    # entities. This is what makes the boundary fail closed instead of
+    # passing unknown fields through verbatim.
+    out = _deep_scrub_strings(out, submap)
 
     # Tenant id is preserved (we *need* it to scope cost + audit logs)
     # but should never appear in the LLM prompt — the caller is

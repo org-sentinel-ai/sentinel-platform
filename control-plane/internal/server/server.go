@@ -22,6 +22,7 @@ import (
 	"github.com/sentinel-ai/sentinel/control-plane/internal/drift"
 	forensicsclient "github.com/sentinel-ai/sentinel/control-plane/internal/forensics_client"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/graph"
+	"github.com/sentinel-ai/sentinel/control-plane/internal/kpi"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/novelty"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/otlp"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/policies"
@@ -112,6 +113,7 @@ type ServerDeps struct {
 	ClickHouse       *clickhouse.Client
 	Simulator        *simulator.Engine
 	NextAuthSecret   string
+	KPIStore         *kpi.Store
 }
 
 // RegisterHTTPRoutes wires REST handlers for the dashboard.
@@ -173,6 +175,11 @@ func RegisterHTTPRoutes(r *mux.Router, deps *ServerDeps) {
 	// What-If Simulator
 	api.HandleFunc("/simulate", createSimulationHandler(deps)).Methods("POST")
 	api.HandleFunc("/simulate/{id}", getSimulationHandler(deps)).Methods("GET")
+
+	// KPIs (SEN-41)
+	if deps.KPIStore != nil {
+		api.HandleFunc("/kpis", kpi.Handler(deps.KPIStore)).Methods("GET")
+	}
 }
 
 // ---------------------------------------------------------------------------

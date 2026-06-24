@@ -280,7 +280,8 @@ fn looks_like_uid(s: &str) -> bool {
     if !(32..=64).contains(&len) {
         return false;
     }
-    s.chars().all(|c| c.is_ascii_hexdigit() || c == '-' || c == '_')
+    s.chars()
+        .all(|c| c.is_ascii_hexdigit() || c == '-' || c == '_')
 }
 
 /// Extract the container ID from a cgroup path.  Returns the bare
@@ -386,8 +387,7 @@ kubepods-burstable-pod1234abcd_5678_90ef_1234_567890abcdef.slice/\
 cri-containerd-a1b2c3d4e5f60718293a4b5c6d7e8f9012345678901234567890abcdef012345.scope";
         let meta = parse_cgroup(sample).expect("must parse");
         assert_eq!(
-            meta.uid,
-            "1234abcd-5678-90ef-1234-567890abcdef",
+            meta.uid, "1234abcd-5678-90ef-1234-567890abcdef",
             "underscores in systemd uid must be normalised to dashes"
         );
         assert_eq!(
@@ -408,8 +408,7 @@ kubepods-burstable-podDEADBEEFDEADBEEFDEADBEEFDEADBEEF.slice/docker-abc123def456
     #[test]
     fn cgroup_v1_no_systemd_legacy() {
         // Old cgroup-v1 with no systemd slice naming.
-        let sample =
-            "11:cpu:/kubepods/burstable/pod00112233445566778899aabbccddeeff/\
+        let sample = "11:cpu:/kubepods/burstable/pod00112233445566778899aabbccddeeff/\
 abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
         let meta = parse_cgroup(sample).expect("must parse");
         assert_eq!(meta.uid, "00112233445566778899aabbccddeeff");
@@ -441,7 +440,7 @@ crio-9988776655443322110099887766554433221100998877665544332211009988.scope";
     fn cache_ttl_eviction() {
         let cache = PodContextCache::with_ttl(Duration::from_millis(10));
         let pid = 0xC0FFEEu32; // synthetic; resolve will return None (no /proc entry)
-                                // We exercise the cache primitives directly.
+                               // We exercise the cache primitives directly.
         let meta = PodMeta {
             pod_name: "x".into(),
             namespace: "y".into(),

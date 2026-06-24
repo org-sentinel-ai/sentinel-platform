@@ -64,3 +64,17 @@ charts/*/charts/
 
 # Local-run state from Makefile.local (host-only dev mode)
 .localrun/
+
+# cco daemon working directory
+.cco/
+
+# --- Committed test fixtures (override the broad ignores above) ---
+# These are intentional, safe-to-distribute test inputs that Go tests read
+# at runtime. Without these negations the patterns above (Cargo.lock,
+# dist/, *.tgz) silently drop them, so the tests pass locally for whoever
+# generated them but fail on a fresh checkout / in CI. Keep these tracked.
+!ast-engine/testdata/rust/Cargo.lock
+!corpus/xz-staged-backdoor/dist/
+!corpus/xz-staged-backdoor/dist/**
+!ast-engine/internal/drift/testdata/pkg-v1.tgz
+!ast-engine/internal/drift/testdata/pkg-v2.tgz

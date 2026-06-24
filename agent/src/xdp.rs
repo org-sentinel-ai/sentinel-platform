@@ -47,11 +47,7 @@ impl XdpManager {
     }
 
     /// Insert a CIDR into the `IP_BLOCKLIST` LPM trie.
-    pub fn add_blocklist_entry(
-        &self,
-        ebpf: &mut aya::Ebpf,
-        cidr: &str,
-    ) -> anyhow::Result<()> {
+    pub fn add_blocklist_entry(&self, ebpf: &mut aya::Ebpf, cidr: &str) -> anyhow::Result<()> {
         use aya::maps::LpmTrie;
 
         let (addr_str, prefix_str) = cidr
@@ -75,11 +71,7 @@ impl XdpManager {
     }
 
     /// Remove a CIDR from the `IP_BLOCKLIST` LPM trie.
-    pub fn remove_blocklist_entry(
-        &self,
-        ebpf: &mut aya::Ebpf,
-        cidr: &str,
-    ) -> anyhow::Result<()> {
+    pub fn remove_blocklist_entry(&self, ebpf: &mut aya::Ebpf, cidr: &str) -> anyhow::Result<()> {
         use aya::maps::LpmTrie;
 
         let (addr_str, prefix_str) = cidr

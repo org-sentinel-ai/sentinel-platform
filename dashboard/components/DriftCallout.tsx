@@ -23,7 +23,7 @@ export function DriftCallout({ declared, observed }: DriftCalloutProps) {
         Capability drift
       </h3>
       <p className="mt-1 text-xs text-slate-400">
-        The runtime exercised capabilities not declared in the package's static
+        The runtime exercised capabilities not declared in the package&apos;s static
         capability set. This is the strongest signal that supply-chain integrity
         was breached.
       </p>

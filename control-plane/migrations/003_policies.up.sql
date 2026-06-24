@@ -22,4 +22,4 @@ CREATE TABLE IF NOT EXISTS policies (
     labels JSONB
 );
 
-CREATE INDEX idx_policies_enabled ON policies(enabled);
+CREATE INDEX IF NOT EXISTS idx_policies_enabled ON policies(enabled);

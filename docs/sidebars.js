@@ -10,6 +10,7 @@ const sidebars = {
     "configuration",
     "policy-reference",
     "threat-model",
+    "kpis",
     "contributing",
   ],
 };

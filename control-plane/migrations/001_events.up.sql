@@ -31,11 +31,11 @@ CREATE TABLE IF NOT EXISTS events (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_events_timestamp ON events(timestamp);
-CREATE INDEX idx_events_service ON events(service_name, namespace);
-CREATE INDEX idx_events_package ON events(package_name, package_version);
-CREATE INDEX idx_events_dst ON events(dst_ip, dst_port);
-CREATE INDEX idx_events_capability ON events(capability);
+CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events(timestamp);
+CREATE INDEX IF NOT EXISTS idx_events_service ON events(service_name, namespace);
+CREATE INDEX IF NOT EXISTS idx_events_package ON events(package_name, package_version);
+CREATE INDEX IF NOT EXISTS idx_events_dst ON events(dst_ip, dst_port);
+CREATE INDEX IF NOT EXISTS idx_events_capability ON events(capability);
 
 -- Novelty detection helper: first-seen (service, package, dst_ip) in 14 days
 CREATE TABLE IF NOT EXISTS service_package_destinations (
@@ -50,4 +50,4 @@ CREATE TABLE IF NOT EXISTS service_package_destinations (
     UNIQUE(service_name, namespace, package_name, dst_ip, dst_port)
 );
 
-CREATE INDEX idx_spd_lookup ON service_package_destinations(service_name, namespace, package_name, dst_ip);
+CREATE INDEX IF NOT EXISTS idx_spd_lookup ON service_package_destinations(service_name, namespace, package_name, dst_ip);

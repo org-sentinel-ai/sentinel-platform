@@ -1,0 +1,76 @@
+name: 'Sentinel Scan'
+description: 'Run the Sentinel AST scanner against discovered lockfiles'
+inputs:
+  path:
+    description: 'Path to scan for lockfiles'
+    required: false
+    default: '.'
+  fail-on:
+    description: 'Severity gate (LOW, MEDIUM, HIGH, CRITICAL)'
+    required: false
+    default: 'HIGH'
+  sbom-output:
+    description: 'Path to write CycloneDX SBOM JSON'
+    required: false
+    default: 'sentinel-sbom.json'
+  comment:
+    description: 'Post a findings comment on the PR (true/false)'
+    required: false
+    default: 'true'
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: '1.23'
+
+    - name: Build sentinel scan CLI
+      shell: bash
+      run: |
+        cd ast-engine
+        go build -o /tmp/sentinel-scan ./cmd/scan
+
+    # Generate the comment first (and never fail the build on it), then gate
+    # in a separate step so a HIGH finding still produces the PR comment.
+    - name: Run sentinel scan (comment)
+      shell: bash
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+        SCAN_SBOM: ${{ inputs.sbom-output }}
+      run: |
+        /tmp/sentinel-scan --path "${SCAN_PATH}" --sbom "${SCAN_SBOM}" --no-osv \
+          --comment /tmp/sentinel-comment.md --fail-on CRITICAL || true
+
+    - name: Upsert PR comment
+      if: ${{ inputs.comment == 'true' && github.event_name == 'pull_request' }}
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const fs = require('fs');
+          let body = '';
+          try { body = fs.readFileSync('/tmp/sentinel-comment.md', 'utf8'); } catch (e) { return; }
+          const marker = '<!-- sentinel-scan -->';
+          const { owner, repo } = context.repo;
+          const issue_number = context.payload.pull_request.number;
+          const { data: comments } = await github.rest.issues.listComments({ owner, repo, issue_number });
+          const existing = comments.find(c => c.body && c.body.includes(marker));
+          if (existing) {
+            await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+          } else {
+            await github.rest.issues.createComment({ owner, repo, issue_number, body });
+          }
+
+    - name: Upload SBOM artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: sentinel-sbom
+        path: ${{ inputs.sbom-output }}
+
+    - name: Gate on severity
+      shell: bash
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+        SCAN_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        /tmp/sentinel-scan --path "${SCAN_PATH}" --fail-on "${SCAN_FAIL_ON}" --no-osv

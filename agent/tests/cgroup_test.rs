@@ -15,25 +15,25 @@ kubepods-burstable-pod1a2b3c4d_5e6f_7890_abcd_ef0123456789.slice/\
 cri-containerd-deadbeefcafebabedeadbeefcafebabedeadbeefcafebabedeadbeefcafebabe.scope";
 
 /// Fixture #2: cgroup v1 + Docker (legacy path, still seen on AL2).
-const FIXTURE_DOCKER_V1: &str =
-    "12:devices:/kubepods.slice/kubepods-besteffort.slice/\
+const FIXTURE_DOCKER_V1: &str = "12:devices:/kubepods.slice/kubepods-besteffort.slice/\
 kubepods-besteffort-pod11111111111111111111111111111111.slice/\
 docker-9988776655443322110099887766554433221100998877665544332211009988.scope";
 
 /// Fixture #3: cgroup v2 + cri-o.
-const FIXTURE_CRIO_V2: &str = "0::/kubepods.slice/kubepods-podABCDABCDABCDABCDABCDABCDABCDABCD.slice/\
+const FIXTURE_CRIO_V2: &str =
+    "0::/kubepods.slice/kubepods-podABCDABCDABCDABCDABCDABCDABCDABCD.slice/\
 crio-7777777777777777777777777777777777777777777777777777777777777777.scope";
 
 /// Fixture #4: cgroup v1 — legacy hierarchical layout without systemd.
-const FIXTURE_LEGACY_V1: &str = "11:cpu,cpuacct:/kubepods/burstable/pod00112233445566778899aabbccddeeff/\
+const FIXTURE_LEGACY_V1: &str =
+    "11:cpu,cpuacct:/kubepods/burstable/pod00112233445566778899aabbccddeeff/\
 abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
 
 #[test]
 fn parses_containerd_cgroup_v2() {
     let meta = parse_cgroup(FIXTURE_CONTAINERD_V2).expect("must parse containerd");
     assert_eq!(
-        meta.uid,
-        "1a2b3c4d-5e6f-7890-abcd-ef0123456789",
+        meta.uid, "1a2b3c4d-5e6f-7890-abcd-ef0123456789",
         "systemd-escaped UIDs must be normalised to canonical UUID form"
     );
     assert_eq!(

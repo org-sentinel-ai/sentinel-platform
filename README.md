@@ -231,6 +231,18 @@ Curl examples in [control-plane/EXAMPLES.md](control-plane/EXAMPLES.md).
 - [ROADMAP.md](ROADMAP.md) — Long-horizon 40-week roadmap
 - [docs/](docs/) — Docusaurus site (auto-deployed to GitHub Pages)
 
+## Open Source — Open Core
+
+| Open (Apache 2.0) | Closed |
+|---|---|
+| eBPF probes (`agent/`) | Forensics pipeline (`forensics/`) |
+| AST scanner (`ast-engine/`) | Safe-Pin auto-PR generator |
+| Tier-1 rule classifier (`slm-service/`) | Dashboard (`dashboard/`) |
+| CLI + GitHub Action | Multi-cluster control plane (`saas-control-plane/`) |
+| Helm chart (community values) | Hosted SaaS + sovereign deploy mode |
+
+Open-source is oxygen against Falco/Tetragon's "we already run them" objection. The closed layer is where value is extracted. Anything we open should still pass the test: *does this widen the wedge, and is it cheap for us to give away?*
+
 ## License
 
-MIT — see [LICENSE](LICENSE).
+Apache 2.0 — see [LICENSE](LICENSE).

@@ -20,6 +20,7 @@ import (
 	"github.com/sentinel-ai/sentinel/control-plane/internal/drift"
 	forensicsclient "github.com/sentinel-ai/sentinel/control-plane/internal/forensics_client"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/graph"
+	"github.com/sentinel-ai/sentinel/control-plane/internal/kpi"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/novelty"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/otlp"
 	"github.com/sentinel-ai/sentinel/control-plane/internal/policies"
@@ -148,6 +149,7 @@ func main() {
 		NextAuthSecret: *nextAuthSecret,
 		ClickHouse:     chClient,
 		SaaSURL:        *saasURL,
+		KPIStore:       kpi.NewStore(pool),
 	}
 
 	// gRPC server.

@@ -27,6 +27,34 @@ import (
 type Fetcher struct {
 	CacheDir string
 	HTTP     *http.Client
+	// IndexBasePyPI / IndexBaseNPM let tests point version-index lookups
+	// at a local server; empty means the public registry.
+	IndexBasePyPI string
+	IndexBaseNPM  string
+	// GitHubArchiveBase lets tests point git-tag archive fetches at a local
+	// server; empty means https://github.com.
+	GitHubArchiveBase string
+}
+
+func (f *Fetcher) githubArchiveBase() string {
+	if f.GitHubArchiveBase != "" {
+		return f.GitHubArchiveBase
+	}
+	return "https://github.com"
+}
+
+func (f *Fetcher) pypiIndexBase() string {
+	if f.IndexBasePyPI != "" {
+		return f.IndexBasePyPI
+	}
+	return "https://pypi.org"
+}
+
+func (f *Fetcher) npmIndexBase() string {
+	if f.IndexBaseNPM != "" {
+		return f.IndexBaseNPM
+	}
+	return "https://registry.npmjs.org"
 }
 
 // NewFetcher returns a Fetcher with a sensible default HTTP client and
@@ -84,6 +112,121 @@ func (f *Fetcher) Fetch(ctx context.Context, node deptree.Node) (string, error) 
 		return "", err
 	}
 	return dir, nil
+}
+
+// ---------------------------------------------------------------------------
+// Version resolution (for capability-drift baselines)
+// ---------------------------------------------------------------------------
+
+// PreviousVersion resolves the published version immediately preceding
+// node.Version by upload time — the baseline a capability-drift scan diffs
+// against. Returns ("", nil) when node.Version is the first release (nothing
+// to diff), so callers can treat empty as "skip, not an error".
+func (f *Fetcher) PreviousVersion(ctx context.Context, node deptree.Node) (string, error) {
+	var (
+		times map[string]time.Time
+		err   error
+	)
+	switch node.Ecosystem {
+	case deptree.EcosystemPyPI:
+		times, err = f.pypiVersionTimes(ctx, node.Name)
+	case deptree.EcosystemNPM:
+		times, err = f.npmVersionTimes(ctx, node.Name)
+	default:
+		return "", fmt.Errorf("unsupported ecosystem: %s", node.Ecosystem)
+	}
+	if err != nil {
+		return "", err
+	}
+	target, ok := times[node.Version]
+	if !ok {
+		return "", fmt.Errorf("version %s not in index for %s", node.Version, node.Name)
+	}
+	best := ""
+	var bestTime time.Time
+	for v, t := range times {
+		if v == node.Version {
+			continue
+		}
+		if t.Before(target) && t.After(bestTime) {
+			best, bestTime = v, t
+		}
+	}
+	return best, nil
+}
+
+func (f *Fetcher) getJSON(ctx context.Context, apiURL string, v interface{}) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := f.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("registry %s: status %s", apiURL, resp.Status)
+	}
+	return json.NewDecoder(resp.Body).Decode(v)
+}
+
+type pypiIndexResponse struct {
+	Releases map[string][]struct {
+		UploadTime string `json:"upload_time_iso_8601"`
+	} `json:"releases"`
+}
+
+func (f *Fetcher) pypiVersionTimes(ctx context.Context, name string) (map[string]time.Time, error) {
+	apiURL := fmt.Sprintf("%s/pypi/%s/json", f.pypiIndexBase(), url.PathEscape(name))
+	var pr pypiIndexResponse
+	if err := f.getJSON(ctx, apiURL, &pr); err != nil {
+		return nil, err
+	}
+	out := make(map[string]time.Time, len(pr.Releases))
+	for ver, files := range pr.Releases {
+		var earliest time.Time
+		for _, fl := range files {
+			if fl.UploadTime == "" {
+				continue
+			}
+			t, err := time.Parse(time.RFC3339, fl.UploadTime)
+			if err != nil {
+				continue
+			}
+			if earliest.IsZero() || t.Before(earliest) {
+				earliest = t
+			}
+		}
+		if !earliest.IsZero() {
+			out[ver] = earliest
+		}
+	}
+	return out, nil
+}
+
+type npmIndexResponse struct {
+	Time map[string]string `json:"time"`
+}
+
+func (f *Fetcher) npmVersionTimes(ctx context.Context, name string) (map[string]time.Time, error) {
+	apiURL := fmt.Sprintf("%s/%s", f.npmIndexBase(), url.PathEscape(name))
+	var nr npmIndexResponse
+	if err := f.getJSON(ctx, apiURL, &nr); err != nil {
+		return nil, err
+	}
+	out := make(map[string]time.Time, len(nr.Time))
+	for ver, ts := range nr.Time {
+		if ver == "created" || ver == "modified" {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339, ts)
+		if err != nil {
+			continue
+		}
+		out[ver] = t
+	}
+	return out, nil
 }
 
 // ---------------------------------------------------------------------------

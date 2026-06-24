@@ -18,5 +18,5 @@ CREATE TABLE IF NOT EXISTS services (
     labels JSONB
 );
 
-CREATE INDEX idx_services_name ON services(service_name, namespace);
-CREATE INDEX idx_services_cluster ON services(cluster_name);
+CREATE INDEX IF NOT EXISTS idx_services_name ON services(service_name, namespace);
+CREATE INDEX IF NOT EXISTS idx_services_cluster ON services(cluster_name);
