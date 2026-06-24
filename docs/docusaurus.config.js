@@ -8,11 +8,11 @@ const config = {
   tagline: "Runtime supply-chain security for cloud workloads",
   favicon: "img/favicon.ico",
 
-  url: "https://sentinel-ai.github.io",
-  baseUrl: "/sentinel/",
+  url: "https://org-sentinel-ai.github.io",
+  baseUrl: "/sentinel-platform/",
 
-  organizationName: "sentinel-ai",
-  projectName: "sentinel",
+  organizationName: "org-sentinel-ai",
+  projectName: "sentinel-platform",
   trailingSlash: false,
 
   // Treat broken anchors as warnings while content is still being written.
@@ -33,7 +33,7 @@ const config = {
           sidebarPath: require.resolve("./sidebars.js"),
           routeBasePath: "/",
           editUrl:
-            "https://github.com/sentinel-ai/sentinel/tree/main/docs/",
+            "https://github.com/org-sentinel-ai/sentinel-platform/tree/main/docs/",
         },
         blog: {
           showReadingTime: true,
@@ -60,7 +60,7 @@ const config = {
             label: "Docs",
           },
           {
-            href: "https://github.com/sentinel-ai/sentinel",
+            href: "https://github.com/org-sentinel-ai/sentinel-platform",
             label: "GitHub",
             position: "right",
           },

@@ -39,4 +39,4 @@ cd forensics && pytest
 ## Filing issues
 
 Use the GitHub issue templates. For security issues see
-[SECURITY.md](https://github.com/sentinel-ai/sentinel/blob/main/SECURITY.md).
+[SECURITY.md](https://github.com/org-sentinel-ai/sentinel-platform/blob/main/SECURITY.md).
