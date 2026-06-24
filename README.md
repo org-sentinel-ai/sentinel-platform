@@ -39,10 +39,10 @@ helm install sentinel ./charts/sentinel -f charts/sentinel/values-airgapped.yaml
 
 | Component | Language | Purpose |
 |---|---|---|
-| [`agent/`](agent/) | Rust (`aya-rs`) | eBPF probes (kprobe + LSM + uprobe + XDP), 5-language attribution (Python/Node/Go/JVM/Native), Tier-1 SLM client, COSign verification |
+| [`agent/`](agent/) | Rust (`aya-rs`) | eBPF probes (kprobe + LSM + uprobe + XDP), 5-language attribution (Python/Node/Go/JVM+Kotlin/Native), Tier-1 SLM client, COSign verification |
 | [`control-plane/`](control-plane/) | Go | gRPC/REST API, novelty + drift detection, OTLP ingest, K8s CRDs, graph queries, What-If Simulator, ClickHouse analytics, mTLS |
 | [`dashboard/`](dashboard/) | Next.js 15 + PixiJS | WebGL blast-radius graph, alert UI, policy/suppression management, What-If Simulator, incident reports, SSO, billing |
-| [`ast-engine/`](ast-engine/) | Go | Lockfile parsing (PyPI + NPM + Go + Java + Rust), Sentinel-IR property graph, capability classification, typosquat-aware safe-version lookup |
+| [`ast-engine/`](ast-engine/) | Go | Lockfile parsing (PyPI + NPM + Go + Java + Rust), Sentinel-IR property graph, polyglot capability classification (Go via `go/parser` AST), typosquat/OSV/divergence scanners, `sentinel scan` CLI |
 | [`safe-pin-bot/`](safe-pin-bot/) | Node.js (Probot) | GitHub App that opens Safe-Pin PRs replacing compromised packages |
 | [`forensics/`](forensics/) | Python (FastAPI) | Anonymizer + Claude Sonnet 4.6 post-mortems + Gemini cross-check + Slack Block Kit cards |
 | [`slm-service/`](slm-service/) | Python (FastAPI + ONNX) | Tier-1 distilled SLM inference (Phi-3.5-mini / DistilBERT), rule-based stub fallback |
@@ -177,6 +177,19 @@ All 8 weeks of [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) are implemented,
 | Stripe billing integration | ✅ |
 | COSign-signed model updates + air-gapped deployment | ✅ |
 
+### Q3–Q4 Wedge & Land-Vector Additions
+
+| Deliverable | Status |
+|---|---|
+| `sentinel scan` CLI + CycloneDX SBOM + PR-comment + `--fail-on` gate | ✅ |
+| `sentinel-scan` GitHub Action (PR comment + merge gate) | ✅ |
+| OSV/GHSA sweep, capability-drift, structural-hash divergence (xz shape), typosquat, freshness/maintainer, Sigstore attestation | ✅ |
+| **Polyglot capability classification** for Go (`go/parser` AST) + Java/Rust (signal rules) — wired for all five ecosystems, populates SIR `granted-capability` | ✅ (SEN-14) |
+| **Kotlin uprobe parity** — synthetic-frame + `invokeSuspend` resolution in `jvm.rs` | ✅ logic, CI-gated (SEN-46) |
+| **Package→syscall attribution benchmark** (`agent/tests/attribution/`, ≥95% gate) | ✅ harness (SEN-45) |
+| Drift fix: `/v1/capabilities` accepts `name=` **or** `package=` | ✅ |
+| CI green across `proto-check / control-plane / agent / dashboard / docs`; eBPF + full-stack jobs are nightly/on-demand | ✅ |
+
 ### Validation Still Pending
 
 The following require operator confirmation on real infrastructure:
@@ -209,9 +222,15 @@ The following require operator confirmation on real infrastructure:
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/v1/capabilities` | Package capability lookup |
+| `GET` | `/v1/capabilities` | Package capability lookup (`ecosystem=` + `name=` *or* `package=` + `version=`; all five ecosystems) |
 | `GET` | `/v1/safe-version` | Typosquat-aware safe version |
+| `POST` | `/v1/scan/typosquat` | Lockfile typosquat scan |
+| `POST` | `/v1/scan/anomaly` | Freshness / maintainer-churn scan |
+| `POST` | `/v1/scan/sigstore` | Sigstore attestation verification |
+| `POST` | `/v1/scan/divergence` | Registry-tarball vs git-tag structural divergence |
 | `POST` | `/v1/sir/build` | Build Sentinel-IR property graph |
+
+Or run the same engine offline as a CLI: `sentinel scan --path . --sbom sbom.json --fail-on HIGH`.
 
 ### Forensics
 
