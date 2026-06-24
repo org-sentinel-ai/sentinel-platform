@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Sentinel — Runtime Security",
@@ -27,18 +28,18 @@ export default function HomePage() {
       <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-6">
         <h2 className="text-lg font-semibold mb-4">Quick Links</h2>
         <div className="flex gap-4">
-          <a
+          <Link
             href="/alerts"
             className="px-4 py-2 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20 transition"
           >
             View Alerts
-          </a>
-          <a
+          </Link>
+          <Link
             href="/services"
             className="px-4 py-2 rounded-lg bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition"
           >
             Service Catalog
-          </a>
+          </Link>
         </div>
       </div>
     </div>
