@@ -15,7 +15,10 @@ on:
 # Allow one concurrent deployment at a time; cancel any in-progress
 # runs so a rapid series of pushes converges on the latest commit.
 concurrency:
-  group: "docs"
+  # Key by ref so concurrent PRs don't cancel each other's docs build
+  # (a global "docs" group made one PR's run cancel another's, surfacing as
+  # a spurious "operation was canceled" failure).
+  group: "docs-${{ github.ref }}"
   cancel-in-progress: true
 
 permissions:
