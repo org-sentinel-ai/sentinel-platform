@@ -225,10 +225,7 @@ fn is_jvm_process(pid: u32) -> bool {
     // Heuristic 2: cmdline contains -jar / -cp / -classpath
     if let Ok(cmdline) = std::fs::read_to_string(format!("/proc/{}/cmdline", pid)) {
         let decoded = cmdline.replace('\0', " ");
-        if decoded.contains("-jar")
-            || decoded.contains("-cp ")
-            || decoded.contains("-classpath ")
-        {
+        if decoded.contains("-jar") || decoded.contains("-cp ") || decoded.contains("-classpath ") {
             return true;
         }
     }

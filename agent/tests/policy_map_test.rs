@@ -66,11 +66,7 @@ fn deny_entire_metadata_cidr() {
         &[mk_rule_cidr("169.254.0.0/16", None, EnforceVerdict::Deny)],
     );
 
-    for ip in [
-        "169.254.169.254",
-        "169.254.0.1",
-        "169.254.255.255",
-    ] {
+    for ip in ["169.254.169.254", "169.254.0.1", "169.254.255.255"] {
         assert_eq!(
             m.evaluate(1, ip.parse().unwrap(), 80),
             EnforceVerdict::Deny,
@@ -114,7 +110,12 @@ fn pid_specific_rule_wins_over_pid_wildcard() {
     // Two rules, same dst, different pid scope.
     m.upsert(
         "global-deny",
-        &[mk_rule_exact("8.8.8.8", Some(53), None, EnforceVerdict::Deny)],
+        &[mk_rule_exact(
+            "8.8.8.8",
+            Some(53),
+            None,
+            EnforceVerdict::Deny,
+        )],
     );
     // Pid-scoped Audit override.
     m.upsert(
@@ -141,8 +142,24 @@ fn pid_specific_rule_wins_over_pid_wildcard() {
 #[test]
 fn revoke_removes_only_named_policy() {
     let m = PolicyMap::new();
-    m.upsert("a", &[mk_rule_exact("1.1.1.1", Some(80), None, EnforceVerdict::Deny)]);
-    m.upsert("b", &[mk_rule_exact("2.2.2.2", Some(80), None, EnforceVerdict::Deny)]);
+    m.upsert(
+        "a",
+        &[mk_rule_exact(
+            "1.1.1.1",
+            Some(80),
+            None,
+            EnforceVerdict::Deny,
+        )],
+    );
+    m.upsert(
+        "b",
+        &[mk_rule_exact(
+            "2.2.2.2",
+            Some(80),
+            None,
+            EnforceVerdict::Deny,
+        )],
+    );
 
     assert_eq!(m.len(), (2, 0));
     assert_eq!(m.revoke("a"), 1);
@@ -160,8 +177,14 @@ fn revoke_removes_only_named_policy() {
 #[test]
 fn clear_wipes_everything() {
     let m = PolicyMap::new();
-    m.upsert("a", &[mk_rule_exact("1.1.1.1", None, None, EnforceVerdict::Deny)]);
-    m.upsert("b", &[mk_rule_cidr("10.0.0.0/8", None, EnforceVerdict::Audit)]);
+    m.upsert(
+        "a",
+        &[mk_rule_exact("1.1.1.1", None, None, EnforceVerdict::Deny)],
+    );
+    m.upsert(
+        "b",
+        &[mk_rule_cidr("10.0.0.0/8", None, EnforceVerdict::Audit)],
+    );
     m.clear();
     assert!(m.is_empty());
     assert_eq!(
@@ -177,9 +200,25 @@ fn clear_wipes_everything() {
 #[test]
 fn re_upserting_same_policy_swaps_entries() {
     let m = PolicyMap::new();
-    m.upsert("p", &[mk_rule_exact("1.1.1.1", Some(80), None, EnforceVerdict::Deny)]);
+    m.upsert(
+        "p",
+        &[mk_rule_exact(
+            "1.1.1.1",
+            Some(80),
+            None,
+            EnforceVerdict::Deny,
+        )],
+    );
     // Replace with a different rule under the same policy id.
-    m.upsert("p", &[mk_rule_exact("2.2.2.2", Some(80), None, EnforceVerdict::Audit)]);
+    m.upsert(
+        "p",
+        &[mk_rule_exact(
+            "2.2.2.2",
+            Some(80),
+            None,
+            EnforceVerdict::Audit,
+        )],
+    );
     assert_eq!(m.len().0, 1, "old entry must be evicted on re-upsert");
     assert_eq!(
         m.evaluate(0, "1.1.1.1".parse().unwrap(), 80),

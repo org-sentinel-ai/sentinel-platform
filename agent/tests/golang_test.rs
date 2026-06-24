@@ -74,6 +74,9 @@ fn extract_go_package_parses_symbols() {
         Some("github.com/aws/aws-sdk-go-v2/service/s3".into())
     );
     assert_eq!(extract_go_package("main.main"), Some("main".into()));
-    assert_eq!(extract_go_package("runtime.casgstatus"), Some("runtime".into()));
+    assert_eq!(
+        extract_go_package("runtime.casgstatus"),
+        Some("runtime".into())
+    );
     assert_eq!(extract_go_package("NoDot"), None);
 }

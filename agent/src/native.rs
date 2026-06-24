@@ -239,15 +239,24 @@ pub fn resolve_frame(tgid: u32, user_ip: u64) -> Option<NativeFrameInfo> {
 fn resolve_frame_pointer(tgid: u32, _user_ip: u64) -> Option<NativeFrameInfo> {
     let pid = tgid as i32;
     unsafe {
-        if libc::ptrace(libc::PTRACE_ATTACH, pid, std::ptr::null_mut(), std::ptr::null_mut())
-            < 0
+        if libc::ptrace(
+            libc::PTRACE_ATTACH,
+            pid,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        ) < 0
         {
             trace!(pid, "native: PTRACE_ATTACH failed");
             return None;
         }
         let mut status = 0;
         if libc::waitpid(pid, &mut status, 0) < 0 {
-            let _ = libc::ptrace(libc::PTRACE_DETACH, pid, std::ptr::null_mut(), std::ptr::null_mut());
+            let _ = libc::ptrace(
+                libc::PTRACE_DETACH,
+                pid,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
             return None;
         }
 
@@ -255,7 +264,12 @@ fn resolve_frame_pointer(tgid: u32, _user_ip: u64) -> Option<NativeFrameInfo> {
         let mut regs: libc::user_regs_struct = std::mem::zeroed();
         #[cfg(not(target_arch = "x86_64"))]
         {
-            let _ = libc::ptrace(libc::PTRACE_DETACH, pid, std::ptr::null_mut(), std::ptr::null_mut());
+            let _ = libc::ptrace(
+                libc::PTRACE_DETACH,
+                pid,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
             return None;
         }
 
@@ -268,7 +282,12 @@ fn resolve_frame_pointer(tgid: u32, _user_ip: u64) -> Option<NativeFrameInfo> {
                 &mut regs as *mut _ as *mut libc::c_void,
             ) < 0
             {
-                let _ = libc::ptrace(libc::PTRACE_DETACH, pid, std::ptr::null_mut(), std::ptr::null_mut());
+                let _ = libc::ptrace(
+                    libc::PTRACE_DETACH,
+                    pid,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                );
                 return None;
             }
         }
@@ -321,7 +340,12 @@ fn resolve_frame_pointer(tgid: u32, _user_ip: u64) -> Option<NativeFrameInfo> {
             rbp = next_rbp;
         }
 
-        let _ = libc::ptrace(libc::PTRACE_DETACH, pid, std::ptr::null_mut(), std::ptr::null_mut());
+        let _ = libc::ptrace(
+            libc::PTRACE_DETACH,
+            pid,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
         found
     }
 }
@@ -436,7 +460,11 @@ fn resolve_elf_symbol(binary_path: &str, user_ip: u64, load_base: u64) -> Option
     resolve_elf_symbol_bytes(&data, user_ip, load_base)
 }
 
-pub(crate) fn resolve_elf_symbol_bytes(data: &[u8], user_ip: u64, load_base: u64) -> Option<(String, u64)> {
+pub(crate) fn resolve_elf_symbol_bytes(
+    data: &[u8],
+    user_ip: u64,
+    load_base: u64,
+) -> Option<(String, u64)> {
     let elf = match goblin::Object::parse(data) {
         Ok(goblin::Object::Elf(e)) => e,
         _ => return None,
@@ -501,7 +529,9 @@ mod tests {
     fn is_java_binary_matches() {
         assert!(is_java_binary(Path::new("/usr/bin/java")));
         assert!(is_java_binary(Path::new("/usr/bin/javac")));
-        assert!(is_java_binary(Path::new("C:/Program Files/Java/jre/bin/java.exe")));
+        assert!(is_java_binary(Path::new(
+            "C:/Program Files/Java/jre/bin/java.exe"
+        )));
         assert!(!is_java_binary(Path::new("/usr/bin/python3")));
     }
 
@@ -550,7 +580,8 @@ mod tests {
     fn resolve_elf_symbol_bytes_pie() {
         let bytes = minimal_elf_with_symbol(0x1000, "main", true);
         let load_base = 0x400000;
-        let (name, offset) = resolve_elf_symbol_bytes(&bytes, load_base + 0x1010, load_base).unwrap();
+        let (name, offset) =
+            resolve_elf_symbol_bytes(&bytes, load_base + 0x1010, load_base).unwrap();
         assert_eq!(name, "main");
         assert_eq!(offset, 0x10);
     }
@@ -587,7 +618,11 @@ mod tests {
         note.extend_from_slice(b"GNU\0"); // name
         note.extend_from_slice(&desc); // descriptor
 
-        build_elf(&[".note.gnu.property"], vec![(".note.gnu.property", note)], goblin::elf::header::ET_EXEC)
+        build_elf(
+            &[".note.gnu.property"],
+            vec![(".note.gnu.property", note)],
+            goblin::elf::header::ET_EXEC,
+        )
     }
 
     fn minimal_elf_with_symbol(st_value: u64, name: &str, pie: bool) -> Vec<u8> {
@@ -755,12 +790,12 @@ mod tests {
 
         let shoff = data_offset;
 
-        let mut buf: Vec<u8> = Vec::with_capacity((shoff as usize) + shdrs.len() * size_of::<Shdr64>() + size_of::<Shdr64>());
+        let mut buf: Vec<u8> = Vec::with_capacity(
+            (shoff as usize) + shdrs.len() * size_of::<Shdr64>() + size_of::<Shdr64>(),
+        );
 
         let ehdr = Ehdr64 {
-            e_ident: [
-                0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            ],
+            e_ident: [0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             e_type,
             e_machine: EM_X86_64,
             e_version: EV_CURRENT,
@@ -823,9 +858,8 @@ mod tests {
     }
 
     fn append_struct<T: Sized>(buf: &mut Vec<u8>, val: &T) {
-        let bytes = unsafe {
-            std::slice::from_raw_parts(val as *const T as *const u8, size_of::<T>())
-        };
+        let bytes =
+            unsafe { std::slice::from_raw_parts(val as *const T as *const u8, size_of::<T>()) };
         buf.extend_from_slice(bytes);
     }
 }

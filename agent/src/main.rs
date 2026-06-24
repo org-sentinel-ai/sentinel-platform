@@ -13,7 +13,11 @@ struct Args {
     #[arg(long, env = "CLUSTER_NAME", default_value = "unknown")]
     cluster_name: String,
 
-    #[arg(long, env = "CONTROL_PLANE_ENDPOINT", default_value = "http://localhost:50051")]
+    #[arg(
+        long,
+        env = "CONTROL_PLANE_ENDPOINT",
+        default_value = "http://localhost:50051"
+    )]
     control_plane_endpoint: String,
 
     #[arg(long, env = "SENTINEL_LOG_LEVEL", default_value = "info")]

@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"context"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -12,6 +13,12 @@ import (
 
 func mustStartClickHouse(t *testing.T) (addr string, cleanup func()) {
 	t.Helper()
+	// Container-backed integration test: opt-in only so the default unit
+	// `go test ./...` (the PR gate) stays fast and hermetic. The
+	// `integration` CI job sets SENTINEL_INTEGRATION=1.
+	if os.Getenv("SENTINEL_INTEGRATION") == "" {
+		t.Skip("integration test; set SENTINEL_INTEGRATION=1 to run")
+	}
 	// testcontainers v0.40 PANICS (rather than returning an error) when no
 	// Docker host is reachable — e.g. a dev laptop without rootless Docker.
 	// Recover so the test skips cleanly off-CI instead of crashing the

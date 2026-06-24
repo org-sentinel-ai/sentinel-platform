@@ -5,8 +5,8 @@
 //! runs without root on any platform.
 
 use sentinel_agent::native::{
-    check_elf_for_frame_pointers, discover_native_pids_in_dir, has_go_sections,
-    is_java_binary, is_known_interpreter, resolve_elf_symbol_bytes,
+    check_elf_for_frame_pointers, discover_native_pids_in_dir, has_go_sections, is_java_binary,
+    is_known_interpreter, resolve_elf_symbol_bytes,
 };
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -82,7 +82,9 @@ fn ignores_non_numeric_proc_entries() {
 fn is_java_binary_matches() {
     assert!(is_java_binary(Path::new("/usr/bin/java")));
     assert!(is_java_binary(Path::new("/usr/bin/javac")));
-    assert!(is_java_binary(Path::new("C:/Program Files/Java/jre/bin/java.exe")));
+    assert!(is_java_binary(Path::new(
+        "C:/Program Files/Java/jre/bin/java.exe"
+    )));
     assert!(!is_java_binary(Path::new("/usr/bin/python3")));
     assert!(!is_java_binary(Path::new("/usr/bin/node")));
 }
@@ -269,11 +271,7 @@ fn minimal_elf_with_build_id(id: &[u8]) -> Vec<u8> {
     )
 }
 
-fn build_elf(
-    section_names: &[&str],
-    extra_sections: Vec<(&str, Vec<u8>)>,
-    e_type: u16,
-) -> Vec<u8> {
+fn build_elf(section_names: &[&str], extra_sections: Vec<(&str, Vec<u8>)>, e_type: u16) -> Vec<u8> {
     let mut shstrtab = vec![0u8];
     let mut shdrs: Vec<Shdr64> = vec![Shdr64 {
         sh_name: 0,
@@ -333,13 +331,12 @@ fn build_elf(
 
     let shoff = data_offset;
 
-    let mut buf: Vec<u8> =
-        Vec::with_capacity((shoff as usize) + shdrs.len() * size_of::<Shdr64>() + size_of::<Shdr64>());
+    let mut buf: Vec<u8> = Vec::with_capacity(
+        (shoff as usize) + shdrs.len() * size_of::<Shdr64>() + size_of::<Shdr64>(),
+    );
 
     let ehdr = Ehdr64 {
-        e_ident: [
-            0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        ],
+        e_ident: [0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         e_type,
         e_machine: EM_X86_64,
         e_version: EV_CURRENT,
@@ -401,8 +398,6 @@ fn pad_to_align(buf: &mut Vec<u8>, align: u64) {
 }
 
 fn append_struct<T: Sized>(buf: &mut Vec<u8>, val: &T) {
-    let bytes = unsafe {
-        std::slice::from_raw_parts(val as *const T as *const u8, size_of::<T>())
-    };
+    let bytes = unsafe { std::slice::from_raw_parts(val as *const T as *const u8, size_of::<T>()) };
     buf.extend_from_slice(bytes);
 }

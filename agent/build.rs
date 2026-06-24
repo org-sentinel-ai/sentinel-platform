@@ -14,7 +14,12 @@ fn main() {
     let proto_files: Vec<PathBuf> = std::fs::read_dir(&proto_dir)
         .unwrap()
         .filter_map(|e| e.ok())
-        .filter(|e| e.path().extension().map(|ext| ext == "proto").unwrap_or(false))
+        .filter(|e| {
+            e.path()
+                .extension()
+                .map(|ext| ext == "proto")
+                .unwrap_or(false)
+        })
         .map(|e| e.path())
         .collect();
 

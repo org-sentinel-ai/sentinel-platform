@@ -1,14 +1,18 @@
 name: Sentinel Self Scan
 
 on:
-  pull_request:
-    branches: [main, sen/p2-shift-left]
+  # Dogfood the scanner on push (and on demand). Not on pull_request: the
+  # attestation step hits live sigstore/rekor APIs, which rate-limit (HTTP
+  # 429) and flap (422), so it's too flaky to gate PRs on.
   push:
     branches: [main, sen/p2-shift-left]
+  workflow_dispatch:
 
 jobs:
   scan:
     runs-on: ubuntu-latest
+    # Network-dependent (external sigstore/rekor); report but don't block.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/sentinel-scan

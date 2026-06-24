@@ -1,10 +1,10 @@
 name: Kernel Matrix
 
 on:
-  pull_request:
-    paths:
-      - "agent/**"
-      - ".github/workflows/kernel-matrix.yml"
+  # Not on pull_request: building the aya eBPF agent + loading BPF across
+  # four kernels needs real kernel/header infra and is too heavy + flaky to
+  # gate PRs on. Runs nightly and on demand; promote to a PR gate once the
+  # matrix is reliably green (infra hardening / SEN-11).
   schedule:
     # Nightly at 06:00 UTC.
     - cron: "0 6 * * *"

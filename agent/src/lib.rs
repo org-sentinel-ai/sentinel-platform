@@ -227,7 +227,16 @@ impl SentinelAgent {
             let node_name = self.config.node_name.clone();
             let cluster_name = self.config.cluster_name.clone();
             tokio::spawn(async move {
-                consume_ringbuf(ebpf, &mut pipeline, pod_cache, policy_map, slm_client, &node_name, &cluster_name).await;
+                consume_ringbuf(
+                    ebpf,
+                    &mut pipeline,
+                    pod_cache,
+                    policy_map,
+                    slm_client,
+                    &node_name,
+                    &cluster_name,
+                )
+                .await;
             });
         }
 
@@ -519,7 +528,16 @@ async fn consume_ringbuf(
             // Safety: BPF only writes ConnectEvent structs into this ringbuf.
             let evt: ConnectEvent =
                 unsafe { core::ptr::read_unaligned(item.as_ptr() as *const ConnectEvent) };
-            process_event(evt, pipeline, &pod_cache, &policy_map, slm_client.as_ref(), node_name, cluster_name).await;
+            process_event(
+                evt,
+                pipeline,
+                &pod_cache,
+                &policy_map,
+                slm_client.as_ref(),
+                node_name,
+                cluster_name,
+            )
+            .await;
         } else {
             tokio::task::yield_now().await;
         }

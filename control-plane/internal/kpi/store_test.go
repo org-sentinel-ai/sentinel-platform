@@ -3,6 +3,7 @@ package kpi
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"testing"
 	"time"
@@ -22,6 +23,12 @@ func mustStartPostgres(t *testing.T) (string, func()) {
 	t.Helper()
 	ctx := context.Background()
 
+	// Container-backed integration test: opt-in only, so the default unit
+	// `go test ./...` (the PR gate) stays fast and hermetic. The
+	// `integration` CI job sets SENTINEL_INTEGRATION=1.
+	if os.Getenv("SENTINEL_INTEGRATION") == "" {
+		t.Skip("integration test; set SENTINEL_INTEGRATION=1 to run")
+	}
 	if !dockerAvailable() {
 		t.Skip("docker unavailable")
 	}
@@ -59,7 +66,9 @@ func TestStore_GetMetrics(t *testing.T) {
 	defer cleanup()
 
 	ctx := context.Background()
-	if err := db.Migrate(dsn, "../../../migrations"); err != nil {
+	// migrations live at control-plane/migrations — two levels up from
+	// control-plane/internal/kpi, not three.
+	if err := db.Migrate(dsn, "../../migrations"); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	pool, err := pgxpool.New(ctx, dsn)

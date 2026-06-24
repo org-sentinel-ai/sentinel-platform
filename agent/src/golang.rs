@@ -71,11 +71,7 @@ pub fn is_go_binary(path: &Path) -> bool {
         None => return false,
     };
 
-    if name == "go"
-        || name.starts_with("go-")
-        || name.ends_with("-go")
-        || name.contains(".go.")
-    {
+    if name == "go" || name.starts_with("go-") || name.ends_with("-go") || name.contains(".go.") {
         return true;
     }
 
@@ -365,7 +361,10 @@ mod tests {
             Some("github.com/aws/aws-sdk-go-v2/service/s3".into())
         );
         assert_eq!(extract_go_package("main.main"), Some("main".into()));
-        assert_eq!(extract_go_package("runtime.casgstatus"), Some("runtime".into()));
+        assert_eq!(
+            extract_go_package("runtime.casgstatus"),
+            Some("runtime".into())
+        );
         assert_eq!(extract_go_package("NoDot"), None);
     }
 
