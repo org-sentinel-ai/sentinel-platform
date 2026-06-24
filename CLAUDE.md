@@ -151,7 +151,8 @@ cd slm-service && pytest
 - All probes are loaded by a Rust userspace agent (`agent/src/lib.rs`) via `aya-rs`. The kernel-side BPF programs live in `agent/agent-ebpf/src/`.
 - **Enforcement is gated three ways:** static AST capability AND runtime context match AND Tier-1 score above threshold. Pure ML inference never gates a block. Don't introduce a code path that bypasses these gates.
 - **LSM availability is runtime-detected.** When BPF LSM is unavailable, the agent falls back to `bpf_send_signal(SIGKILL)` via kprobe. The agent must compile and run on macOS (observation-only mode) — never make LSM a build-time requirement.
-- **5-language attribution:** Python (`python.rs`), Node.js (`nodejs.rs`), Go (`golang.rs`), JVM (`jvm.rs` + JVMTI agent), Native (`native.rs`). Each has its own discovery + resolution pipeline.
+- **5-language attribution:** Python (`python.rs`), Node.js (`nodejs.rs`), Go (`golang.rs`), JVM (`jvm.rs` + JVMTI agent), Native (`native.rs`). Each has its own discovery + resolution pipeline. The JVM resolver also handles **Kotlin** synthetic frames — `resolve_kotlin_frame` skips `kotlin.jvm.internal.*` helpers and strips `$`-suffixes (lambdas, `invokeSuspend` continuations) back to the declaring package, instead of mis-blaming `Intrinsics`.
+- **Attribution accuracy is measured, not assumed.** `tests/attribution/` is a per-runtime corpus + Go scorer enforcing a ≥95% gate; methodology, the gate, and the <90% falsifier live in `docs/wedge-1-accuracy.md`. The full capture runs on a real kernel in CI (gated on the kernel matrix); the scorer itself runs anywhere.
 - **XDP is opt-in.** `enable_xdp` defaults to `false`. When enabled, the agent loads an XDP program for NIC-level IP blocklist enforcement.
 - **Tier-1 SLM is advisory only.** The SLM client (`slm.rs`) calls the in-cluster SLM service for a score. If score > 0.9 AND a deterministic policy already says DENY, the enforcement action is escalated. Pure ML never gates a block alone.
 - Pod context resolution: `agent/src/pod_context.rs` parses `/proc/<pid>/cgroup` for containerd / cri-o / cgroup-v1 layouts. Cache TTL is 60s with invalidation on `task_exit` tracepoint.
@@ -183,8 +184,10 @@ cd slm-service && pytest
 
 - **Sentinel-IR** (`internal/sir/`) is a property graph with nodes (Symbol, CallSite, Sink, Source, PackageVersion, Capability) and edges (calls, imports, flows-to, granted-capability, transitively-depends-on).
 - **Structural hash** (`internal/sir/hash.go`) computes a Merkle-like hash over normalized AST shape for logic-drift detection.
-- **Capability classification** (`internal/capabilities/`) uses regex scanning of package source for imports of `socket`, `subprocess`, `fs`, etc.
-- Per-ecosystem lockfile parsers: PyPI (`uv.lock`, `poetry.lock`, `requirements.txt`), NPM (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`), Go (`go.mod`, `go.sum`), Maven (`pom.xml`), Cargo (`Cargo.lock`). Tree-sitter source-level call-graph analysis for Go/Java/Rust remains deferred; capability classification today is regex-based and only wired for PyPI + NPM.
+- **Capability classification** (`internal/capabilities/`) maps package source to the fixed enum (`NETWORK_EGRESS`, `FILE_WRITE`, `PROCESS_SPAWN`, `CRYPTO_PRIMITIVE`, `ENV_READ`, `DYNAMIC_EVAL`). Go is classified **structurally** via the stdlib `go/parser` AST (`goast.go` — import set + selector-call sinks, alias-aware); PyPI/NPM/Java/Rust via conservative `signalRule` source rules. Classification is wired for **all five ecosystems** (pypi, npm, gomod, maven, cargo) and populates the SIR `granted-capability` edge so capability-drift fires.
+- **`GET /v1/capabilities`** accepts the package identifier as either `name=` (public API) or `package=` (the control-plane drift client's param) — both resolve the same node. Don't drop one.
+- Per-ecosystem lockfile parsers: PyPI (`uv.lock`, `poetry.lock`, `requirements.txt`), NPM (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`), Go (`go.mod`, `go.sum`), Maven (`pom.xml`), Cargo (`Cargo.lock`). The deeper tree-sitter taint/call-graph dataflow for Go/Java/Rust remains deferred — capability *presence* is not.
+- **`sentinel scan` CLI** (`cmd/scan/`) is the CI/pre-merge mode of the same engine: lockfile sweep → OSV/typosquat/capability-drift/structural-divergence → CycloneDX SBOM + verdict + PR comment, with a `--fail-on` gate. Reused by the `sentinel-scan` GitHub Action.
 
 ### Forensics privacy boundary
 
@@ -226,3 +229,4 @@ These appear in the PRD as future work but are explicitly **out of scope** in th
 - [proto/sentinel/v1/](proto/sentinel/v1/) — The schema contract. Any inter-component change starts here.
 - [control-plane/EXAMPLES.md](control-plane/EXAMPLES.md) — curl recipes for every REST endpoint.
 - [agent/TESTING.md](agent/TESTING.md) — What can/cannot be tested without a real Linux kernel.
+- [docs/wedge-1-accuracy.md](docs/wedge-1-accuracy.md) — How package→syscall attribution accuracy is measured (the ≥95% gate, the <90% falsifier) and what the agent emits today vs. the full tuple.
