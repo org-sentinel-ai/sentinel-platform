@@ -7,7 +7,7 @@ sidebar_position: 4
 ## One-shot install (kind or real cluster)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sentinel-ai/sentinel/main/scripts/install.sh \
+curl -fsSL https://raw.githubusercontent.com/org-sentinel-ai/sentinel-platform/main/scripts/install.sh \
   | bash
 ```
 
@@ -21,7 +21,7 @@ Re-running is safe: the script is idempotent.
 ## Helm chart (manual)
 
 ```bash
-helm repo add sentinel https://sentinel-ai.github.io/sentinel
+helm repo add sentinel https://org-sentinel-ai.github.io/sentinel-platform
 helm repo update
 helm install sentinel sentinel/sentinel \
   --namespace sentinel --create-namespace \

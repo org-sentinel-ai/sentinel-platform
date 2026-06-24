@@ -16,7 +16,7 @@ flowchart LR
 ```
 
 For the canonical reference diagram and the protocol envelopes, see
-[`Sentinel-PRD.md`](https://github.com/sentinel-ai/sentinel/blob/main/Sentinel-PRD.md)
+[`Sentinel-PRD.md`](https://github.com/org-sentinel-ai/sentinel-platform/blob/main/Sentinel-PRD.md)
 §2 and §4.
 
 ## Data plane

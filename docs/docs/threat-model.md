@@ -51,7 +51,7 @@ The agent is tested against:
 - 6.6 (Ubuntu 24.04 LTS)
 
 The matrix runs nightly and on every PR touching `agent/**`. See
-[`.github/workflows/kernel-matrix.yml`](https://github.com/sentinel-ai/sentinel/blob/main/.github/workflows/kernel-matrix.yml).
+[`.github/workflows/kernel-matrix.yml`](https://github.com/org-sentinel-ai/sentinel-platform/blob/main/.github/workflows/kernel-matrix.yml).
 
 ## Corpus reproductions
 

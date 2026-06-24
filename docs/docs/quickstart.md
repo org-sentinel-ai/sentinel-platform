@@ -16,7 +16,7 @@ Sentinel ships a dev stack that runs end-to-end on Docker Compose.
 ## Bring up the stack
 
 ```bash
-git clone https://github.com/sentinel-ai/sentinel.git
+git clone https://github.com/org-sentinel-ai/sentinel-platform.git
 cd sentinel
 make dev          # docker compose up -d --build
 ```
