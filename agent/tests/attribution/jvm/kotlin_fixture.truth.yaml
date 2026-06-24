@@ -1,0 +1,34 @@
+# Ground truth for the Kotlin attribution fixture — the JVM runtime's
+# second workload (alongside Workload.java).
+#
+# Source ownership: the Kotlin SOURCE fixture is owned by SEN-46 and
+# lives at agent/tests/fixtures/kotlin/ (build.gradle.kts +
+# src/main/kotlin/com/example/net/ApiClient.kt). This file only declares
+# the EXPECTED attribution so the harness can score it once CI builds the
+# fixture and captures `kotlin_fixture.observed.json` here.
+#
+# Schema: see ../python/workload_connect.truth.yaml.
+#
+# IMPORTANT — this is exactly the case Java attribution does NOT cover.
+# Kotlin compiles `suspend fun fetch` into a continuation state machine,
+# so the JVM frame the agent observes is the synthetic
+# `com.example.net.ApiClient$fetch$1.invokeSuspend`, with the compiler's
+# injected `kotlin.jvm.internal.Intrinsics` null-checks nearby. A naive
+# Java-style resolver would blame `kotlin.jvm.internal.Intrinsics`. The
+# SEN-46 resolver (agent/src/jvm.rs resolve_kotlin_frame) skips the
+# synthetic helper frames and strips the `$fetch$1` suffix back to the
+# DECLARED package + recovered function name. Mirrors the SEN-46 truth at
+# agent/tests/fixtures/kotlin/workload_connect.truth.yaml.
+workload: ../fixtures/kotlin/src/main/kotlin/com/example/net/ApiClient.kt
+description: >
+  One outbound connect() issued from a Kotlin `suspend fun fetch` in
+  com.example.net. Validates that the agent resolves the synthetic
+  continuation frame back to the declaring Kotlin package rather than to
+  kotlin.jvm.internal.Intrinsics or the lambda/state-machine class.
+expected:
+  - ecosystem: jvm
+    package: com.example.net
+    version: ""
+    source_file: ApiClient.kt
+    line: 0
+    syscall: tcp_connect

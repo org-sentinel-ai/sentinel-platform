@@ -85,6 +85,48 @@ func TestBuildStubParser(t *testing.T) {
 	}
 }
 
+// TestBuildPolyglotCapabilities verifies that gomod/maven/cargo source
+// trees now populate Capability nodes + granted-capability edges like
+// PyPI/NPM (rather than only the legacy stub SymbolNode).
+func TestBuildPolyglotCapabilities(t *testing.T) {
+	cases := []struct {
+		eco  deptree.Ecosystem
+		file string
+		src  string
+	}{
+		{deptree.EcosystemGoMod, "main.go", "package p\nimport \"net/http\"\nfunc f(){ http.Get(\"x\") }"},
+		{deptree.EcosystemMaven, "Main.java", "import java.net.http.HttpClient;\nclass C { HttpClient c; }"},
+		{deptree.EcosystemCargo, "lib.rs", "use std::net::TcpStream;\nfn f(){}"},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.eco), func(t *testing.T) {
+			dir := t.TempDir()
+			_ = os.WriteFile(filepath.Join(dir, tc.file), []byte(tc.src), 0o644)
+
+			node := deptree.Node{Ecosystem: tc.eco, Name: "pkg", Version: "1.0.0"}
+			b := NewBuilder()
+			g, err := b.Build(node, dir, nil)
+			if err != nil {
+				t.Fatalf("build: %v", err)
+			}
+			idx := NewIndex(g)
+			caps := idx.Capabilities(b.PackageNodeID())
+			if len(caps) == 0 {
+				t.Fatalf("%s: expected capabilities reachable from package", tc.eco)
+			}
+			var granted int
+			for _, e := range g.Edges {
+				if e.Kind == GrantedCapabilityEdge {
+					granted++
+				}
+			}
+			if granted == 0 {
+				t.Fatalf("%s: expected granted-capability edges", tc.eco)
+			}
+		})
+	}
+}
+
 func TestIndexReachable(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "a.py"), []byte("import socket\n"), 0o644)

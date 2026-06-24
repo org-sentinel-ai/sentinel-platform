@@ -1,0 +1,20 @@
+# Ground truth for workload_connect.js (SEN-45 Node.js attribution).
+# Schema: see ../python/workload_connect.truth.yaml.
+#
+# For Node the agent's `package_name` is the node_modules package pulled
+# from the V8 perf-map symbol, and `source_file` is the JS file path
+# embedded in that same symbol.  axios delegates the socket connect to
+# Node's `follow-redirects` transport, so the connect() call site lives
+# inside follow-redirects, not axios — attribution blames the package
+# that actually issued the syscall.
+workload: workload_connect.js
+description: >
+  One outbound connect() issued from axios' HTTP transport, which is
+  follow-redirects.  Resolved from the V8 JIT perf-map node_modules path.
+expected:
+  - ecosystem: nodejs
+    package: follow-redirects
+    version: 1.15.6
+    source_file: /opt/attrbench/node/node_modules/follow-redirects/index.js
+    line: 0
+    syscall: tcp_connect

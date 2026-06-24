@@ -1,0 +1,7 @@
+# Pinned deps for the Python attribution workloads (SEN-45).
+# Versions here MUST match the `version:` fields in the *.truth.yaml
+# files; CI installs these into /opt/attrbench/python/.venv before
+# running the workloads under the agent.
+requests==2.31.0
+urllib3==2.2.1
+PyYAML==6.0.1

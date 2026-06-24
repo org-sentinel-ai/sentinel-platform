@@ -1,0 +1,23 @@
+# Ground truth for workload_connect.go (SEN-45 Go attribution).
+# Schema: see ../python/workload_connect.truth.yaml.
+#
+# For Go the agent emits:
+#   package_name -> golang::extract_go_package(frame.function): the import
+#                   path before the final dot of the resolved symbol.
+#   file_name    -> frame.binary_path: the on-disk path of the running
+#                   ELF (Go binaries are statically linked, so the source
+#                   file is not recoverable without DWARF; the resolver
+#                   reports the binary path).
+#   version      -> module version from go.mod (.go.buildinfo carries it).
+# Go symbols carry no line number through the perf-map path, so line: 0.
+workload: workload_connect.go
+description: >
+  One outbound connect() issued from github.com/miekg/dns (*Client).Dial.
+  Resolved via the Go symbol table; attributed to the miekg/dns module.
+expected:
+  - ecosystem: go
+    package: github.com/miekg/dns
+    version: v1.1.58
+    source_file: /opt/attrbench/go/workload_connect
+    line: 0
+    syscall: tcp_connect

@@ -1,0 +1,14 @@
+# Observed attributions are CI artifacts produced by capture.sh on a
+# real kernel — they are scored, not committed.  Ground truth
+# (*.truth.yaml) and workloads ARE committed.
+*.observed.json
+
+# Staged/built workload binaries (CI builds these into /opt/attrbench,
+# but guard against accidental in-tree builds).
+/python/.venv/
+/go/workload_connect
+/go/workload_exec
+/native/workload_connect
+/native/workload_openat
+/node/node_modules/
+/jvm/*.class

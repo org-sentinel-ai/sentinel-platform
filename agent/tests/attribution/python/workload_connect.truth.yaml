@@ -1,0 +1,28 @@
+# Ground truth for workload_connect.py (SEN-45 Python attribution).
+#
+# Schema (see runner/score.go Attribution / GroundTruth):
+#   workload     : source file run under the agent, relative to this dir.
+#   description  : prose — which syscall, from which package, and why.
+#   expected[]   : one entry per KNOWN syscall the workload makes:
+#     ecosystem    -> Event.language        (always "python" here)
+#     package      -> Event.package_name    (site-packages walk result)
+#     version      -> Event.package_version (installed dist version)
+#     source_file  -> Event.file_name       (the in-package call site)
+#     line         -> Event.line_number     (line of the connect() site)
+#     syscall      -> Event.syscall_name
+#
+# Versions/paths are pinned by python/requirements.txt; CI installs into
+# a venv whose site-packages path the agent resolves at runtime.
+workload: workload_connect.py
+description: >
+  One outbound connect() issued from inside requests' transport stack
+  (urllib3 connection pool).  The CPython uprobe attributes it to the
+  requests package via the site-packages path walk, NOT to the
+  application's workload_connect.py.
+expected:
+  - ecosystem: python
+    package: urllib3
+    version: 2.2.1
+    source_file: /opt/attrbench/python/.venv/lib/python3.11/site-packages/urllib3/connection.py
+    line: 198
+    syscall: tcp_connect

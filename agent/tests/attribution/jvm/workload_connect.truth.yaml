@@ -1,0 +1,22 @@
+# Ground truth for Workload.java (SEN-45 JVM attribution).
+# Schema: see ../python/workload_connect.truth.yaml.
+#
+# For the JVM the agent emits:
+#   ecosystem    -> Event.language     ("jvm")
+#   package      -> jvm::parse_jvm_symbol().package_name: the Java package
+#                   derived from the class name (dot-separated).
+#   source_file  -> Event.file_name = frame.jar_path: the mapped .jar.
+#   version      -> Maven coordinate version (pinned by the build).
+# JVM perf-map symbols carry no line number, so line: 0.
+workload: Workload.java
+description: >
+  One outbound connect() issued from okhttp3 RealConnection.connectSocket
+  via OkHttpClient.execute(). Resolved from the JVMTI perf-map symbol;
+  attributed to the okhttp3.internal.connection package.
+expected:
+  - ecosystem: jvm
+    package: okhttp3.internal.connection
+    version: 4.12.0
+    source_file: /opt/attrbench/jvm/okhttp-4.12.0.jar
+    line: 0
+    syscall: tcp_connect

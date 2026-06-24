@@ -1,6 +1,7 @@
-// Package registry fetches package source tarballs / wheels from
-// PyPI / npm and unpacks them into a local cache directory so the
-// capability classifier can scan them.
+// Package registry fetches package source tarballs / wheels / module
+// zips / source jars / crates from PyPI, npm, the Go module proxy, Maven
+// Central, and crates.io, unpacking them into a local cache directory so
+// the capability classifier can scan them.
 package registry
 
 import (
@@ -101,6 +102,18 @@ func (f *Fetcher) Fetch(ctx context.Context, node deptree.Node) (string, error) 
 		}
 	case deptree.EcosystemNPM:
 		if err := f.fetchNPM(ctx, node, dir); err != nil {
+			return "", err
+		}
+	case deptree.EcosystemGoMod:
+		if err := f.fetchGoMod(ctx, node, dir); err != nil {
+			return "", err
+		}
+	case deptree.EcosystemMaven:
+		if err := f.fetchMaven(ctx, node, dir); err != nil {
+			return "", err
+		}
+	case deptree.EcosystemCargo:
+		if err := f.fetchCargo(ctx, node, dir); err != nil {
 			return "", err
 		}
 	default:
@@ -237,9 +250,9 @@ type pypiResponse struct {
 	URLs []pypiURL `json:"urls"`
 }
 type pypiURL struct {
-	URL        string `json:"url"`
+	URL         string `json:"url"`
 	PackageType string `json:"packagetype"`
-	Filename   string `json:"filename"`
+	Filename    string `json:"filename"`
 }
 
 func (f *Fetcher) fetchPyPI(ctx context.Context, node deptree.Node, dir string) error {
@@ -296,6 +309,82 @@ func (f *Fetcher) fetchNPM(ctx context.Context, node deptree.Node, dir string) e
 			node.Name, base, node.Version)
 	}
 	return f.downloadAndUnpack(ctx, tarballURL, filepath.Base(tarballURL), dir)
+}
+
+// ---------------------------------------------------------------------------
+// Go modules (proxy.golang.org)
+// ---------------------------------------------------------------------------
+
+// fetchGoMod pulls a module zip from the Go module proxy.  The proxy serves
+// a standard zip whose entries are prefixed with <module>@<version>/, which
+// the generic zip unpacker handles transparently.  Module path + version
+// must be lowercase-escaped per the proxy protocol (golang.org/ref/mod).
+func (f *Fetcher) fetchGoMod(ctx context.Context, node deptree.Node, dir string) error {
+	zipURL := node.ResolvedURL
+	if zipURL == "" {
+		base := os.Getenv("GOPROXY")
+		if base == "" || base == "direct" || base == "off" {
+			base = "https://proxy.golang.org"
+		}
+		// GOPROXY may be a comma-separated list; take the first https entry.
+		if i := strings.IndexByte(base, ','); i >= 0 {
+			base = base[:i]
+		}
+		zipURL = fmt.Sprintf("%s/%s/@v/%s.zip",
+			strings.TrimRight(base, "/"), goProxyEscape(node.Name), goProxyEscape(node.Version))
+	}
+	return f.downloadAndUnpack(ctx, zipURL, "module.zip", dir)
+}
+
+// goProxyEscape lowercases uppercase letters as !<lower> per the module
+// proxy escaping rules so case-sensitive module paths resolve correctly.
+func goProxyEscape(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r >= 'A' && r <= 'Z' {
+			b.WriteByte('!')
+			b.WriteRune(r + ('a' - 'A'))
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// ---------------------------------------------------------------------------
+// Maven Central
+// ---------------------------------------------------------------------------
+
+// fetchMaven pulls the -sources.jar (a zip of .java files) from Maven
+// Central.  The node Name is expected as "groupId:artifactId"; the groupId
+// dots become path segments per the Central layout.
+func (f *Fetcher) fetchMaven(ctx context.Context, node deptree.Node, dir string) error {
+	jarURL := node.ResolvedURL
+	if jarURL == "" {
+		group, artifact, ok := strings.Cut(node.Name, ":")
+		if !ok {
+			return fmt.Errorf("maven: name %q must be groupId:artifactId", node.Name)
+		}
+		groupPath := strings.ReplaceAll(group, ".", "/")
+		jarURL = fmt.Sprintf("https://repo1.maven.org/maven2/%s/%s/%s/%s-%s-sources.jar",
+			groupPath, artifact, node.Version, artifact, node.Version)
+	}
+	return f.downloadAndUnpack(ctx, jarURL, "sources.jar", dir)
+}
+
+// ---------------------------------------------------------------------------
+// crates.io
+// ---------------------------------------------------------------------------
+
+// fetchCargo pulls the .crate tarball (a gzipped tar of the crate source)
+// from the crates.io static CDN.
+func (f *Fetcher) fetchCargo(ctx context.Context, node deptree.Node, dir string) error {
+	crateURL := node.ResolvedURL
+	if crateURL == "" {
+		crateURL = fmt.Sprintf("https://crates.io/api/v1/crates/%s/%s/download",
+			url.PathEscape(node.Name), url.PathEscape(node.Version))
+	}
+	return f.downloadAndUnpack(ctx, crateURL, fmt.Sprintf("%s-%s.crate.tar.gz", node.Name, node.Version), dir)
 }
 
 // ---------------------------------------------------------------------------

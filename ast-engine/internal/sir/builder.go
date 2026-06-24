@@ -99,14 +99,21 @@ func (b *GraphBuilder) Build(node deptree.Node, dir string, tree *deptree.DepTre
 		return nil, err
 	}
 
-	// Stub parsers for ecosystems without full AST support yet.
+	// Go / Java / Rust now flow through the real source-level classifier
+	// above (Go via go/parser, Java/Rust via signalRule regexes), so they
+	// populate Source + Capability nodes and granted-capability edges like
+	// PyPI/NPM.  A placeholder SymbolNode is only emitted when the package
+	// yielded no scannable source (e.g. lockfile-only input), preserving the
+	// graph-shape invariant that these ecosystems always contribute a node.
 	switch string(node.Ecosystem) {
-	case "go", "java", "rust":
-		stubID := b.addNode(SymbolNode, map[string]interface{}{
-			"note":      "stub parser placeholder",
-			"ecosystem": string(node.Ecosystem),
-		})
-		b.addEdge(CallsEdge, b.pkgNodeID, stubID, nil)
+	case "go", "java", "rust", string(deptree.EcosystemGoMod), string(deptree.EcosystemMaven), string(deptree.EcosystemCargo):
+		if !b.hasSourceNode() {
+			stubID := b.addNode(SymbolNode, map[string]interface{}{
+				"note":      "stub parser placeholder",
+				"ecosystem": string(node.Ecosystem),
+			})
+			b.addEdge(CallsEdge, b.pkgNodeID, stubID, nil)
+		}
 	}
 
 	// Merge lockfile dependency tree.
@@ -144,6 +151,16 @@ func (b *GraphBuilder) addNode(kind NodeKind, props map[string]interface{}) stri
 	return id
 }
 
+// hasSourceNode reports whether any SourceNode has been added so far.
+func (b *GraphBuilder) hasSourceNode() bool {
+	for _, n := range b.graph.Nodes {
+		if n.Kind == SourceNode {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *GraphBuilder) addEdge(kind EdgeKind, src, tgt string, props map[string]interface{}) {
 	id := hashEdge(kind, src, tgt, props)
 	b.graph.Edges = append(b.graph.Edges, Edge{
@@ -157,7 +174,7 @@ func (b *GraphBuilder) addEdge(kind EdgeKind, src, tgt string, props map[string]
 
 func isInterestingExt(ext string) bool {
 	switch ext {
-	case ".py", ".js", ".ts", ".mjs", ".cjs", ".jsx", ".tsx":
+	case ".py", ".js", ".ts", ".mjs", ".cjs", ".jsx", ".tsx", ".go", ".java", ".rs":
 		return true
 	}
 	return false

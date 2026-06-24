@@ -6,10 +6,18 @@
  *
  * On Agent_OnLoad we enable the CompiledMethodLoad event and open
  * /tmp/perf-<pid>.map.  Every compiled method writes a line:
- *   <code_addr> <code_size> <class>.<method>
+ *   <code_addr> <code_size> <class>.<method> <SourceFile>
  *
- * This matches the Linux perf / async-profiler convention so the Rust
- * userspace parser (agent/src/jvm.rs) can reuse the same interval-tree.
+ * The leading `<code_addr> <code_size> <class>.<method>` matches the
+ * Linux perf / async-profiler convention so the Rust userspace parser
+ * (agent/src/jvm.rs) can reuse the same interval-tree.  We additionally
+ * append the declaring class's source-file attribute (from
+ * GetSourceFileName) as a trailing token.  This is what lets the Rust
+ * resolver attribute Kotlin frames — whose JVM class/method are often
+ * synthetic (lambda/`invokeSuspend`/`Intrinsics`) — back to the `.kt`
+ * file that declared the call site.  The token is omitted when the class
+ * carries no SourceFile attribute, so existing perf consumers that split
+ * on the first three fields are unaffected.
  */
 
 #include <jvmti.h>
@@ -27,6 +35,7 @@ static void write_compiled_method(jvmtiEnv *jvmti, jmethodID method,
     char *sig = NULL;
     jclass decl_class = NULL;
     char *class_sig = NULL;
+    char *source_file = NULL;
 
     if ((*jvmti)->GetMethodName(jvmti, method, &name, &sig, NULL) != JVMTI_ERROR_NONE) {
         return;
@@ -34,6 +43,10 @@ static void write_compiled_method(jvmtiEnv *jvmti, jmethodID method,
 
     if ((*jvmti)->GetMethodDeclaringClass(jvmti, method, &decl_class) == JVMTI_ERROR_NONE) {
         (*jvmti)->GetClassSignature(jvmti, decl_class, &class_sig, NULL);
+        /* Source-file attribute (e.g. "PaymentService.kt").  Best-effort:
+         * synthetic/array classes have no SourceFile attribute, in which
+         * case we simply omit the trailing token. */
+        (*jvmti)->GetSourceFileName(jvmti, decl_class, &source_file);
     }
 
     const char *cls = class_sig ? class_sig : "Unknown";
@@ -47,13 +60,18 @@ static void write_compiled_method(jvmtiEnv *jvmti, jmethodID method,
     if (perf_map) {
         fprintf(perf_map, "%lx %x ", (unsigned long)code_addr, (unsigned int)code_size);
         fwrite(cls, 1, cls_len, perf_map);
-        fprintf(perf_map, ".%s\n", name);
+        if (source_file && source_file[0] != '\0') {
+            fprintf(perf_map, ".%s %s\n", name, source_file);
+        } else {
+            fprintf(perf_map, ".%s\n", name);
+        }
         fflush(perf_map);
     }
 
     if (name) (*jvmti)->Deallocate(jvmti, (unsigned char *)name);
     if (sig) (*jvmti)->Deallocate(jvmti, (unsigned char *)sig);
     if (class_sig) (*jvmti)->Deallocate(jvmti, (unsigned char *)class_sig);
+    if (source_file) (*jvmti)->Deallocate(jvmti, (unsigned char *)source_file);
 }
 
 void JNICALL cb_compiled_method_load(jvmtiEnv *jvmti, jmethodID method,
@@ -79,6 +97,8 @@ JNIEXPORT jint JNICALL Agent_OnLoad(jvmtiEnv *jvmti, char *options, void *reserv
     memset(&callbacks, 0, sizeof(callbacks));
 
     caps.can_generate_compiled_method_load_events = 1;
+    /* Needed for GetSourceFileName — used to anchor Kotlin attribution. */
+    caps.can_get_source_file_name = 1;
     if ((*jvmti)->AddCapabilities(jvmti, &caps) != JVMTI_ERROR_NONE) {
         return 0;
     }
