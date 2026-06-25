@@ -4,7 +4,6 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { QueryProvider } from "@/lib/query";
 import { ToastProvider } from "@/components/Toast";
-import { NavBar } from "@/components/NavBar";
 import { Geist } from "next/font/google";
 import { cn } from "@/lib/utils";
 
@@ -22,12 +21,11 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={cn("dark", geist.variable)}>
-      <body className="min-h-screen">
+      <body className="min-h-screen bg-background text-foreground">
         <ClerkProvider appearance={{ theme: shadcn }}>
           <QueryProvider>
           <ToastProvider>
-          <NavBar />
-          <main className="max-w-7xl mx-auto px-4 py-8">{children}</main>
+          {children}
           </ToastProvider>
           </QueryProvider>
         </ClerkProvider>

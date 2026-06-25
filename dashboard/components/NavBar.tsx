@@ -28,7 +28,7 @@ export function NavBar() {
     <nav className="border-b border-slate-800 bg-slate-900/50 backdrop-blur">
       <div className="max-w-7xl mx-auto px-4 h-14 flex items-center gap-6">
         <Link
-          href="/"
+          href="/dashboard"
           className="font-bold text-lg tracking-tight text-emerald-400"
         >
           Sentinel

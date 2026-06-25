@@ -208,7 +208,7 @@ export default function GraphCanvas() {
             w.terminate();
             if (!graph) return;
             const d3w = new Worker(
-              new URL("../../workers/layout.worker.ts", import.meta.url),
+              new URL("../../../workers/layout.worker.ts", import.meta.url),
               { type: "module" },
             );
             activeWorker = d3w;
@@ -228,7 +228,7 @@ export default function GraphCanvas() {
 
       try {
         const wgpu = new Worker(
-          new URL("../../workers/webgpu-layout.worker.ts", import.meta.url),
+          new URL("../../../workers/webgpu-layout.worker.ts", import.meta.url),
           { type: "module" },
         );
         activeWorker = wgpu;
@@ -245,7 +245,7 @@ export default function GraphCanvas() {
       } catch {
         try {
           const d3w = new Worker(
-            new URL("../../workers/layout.worker.ts", import.meta.url),
+            new URL("../../../workers/layout.worker.ts", import.meta.url),
             { type: "module" },
           );
           activeWorker = d3w;

@@ -1,9 +1,9 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 
-// Everything except the auth pages requires a signed-in user. Signed-out
-// visitors are redirected to the Clerk sign-in page. Signed-in users carry
-// their session cookie, so the same-origin /api/v1/* proxy keeps working.
+// Public routes: landing page and auth pages. Everything else (including
+// /dashboard, /alerts, …) requires a signed-in user.
 const isPublicRoute = createRouteMatcher([
+  "/",
   "/sign-in(.*)",
   "/sign-up(.*)",
   "/login(.*)",
