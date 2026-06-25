@@ -1,11 +1,12 @@
 # Sentinel — Operating Strategy
 
 **Status:** Living document. Source of truth for backlog prioritization, hiring, and discipline.
-**Last revised:** 2026-06-07.
-**Supersedes for prioritization purposes:** [ROADMAP.md](ROADMAP.md) (kept for historical phase view) and the implicit prioritization in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
-**Companion docs:** [Sentinel-PRD.md](Sentinel-PRD.md) (destination architecture), [CLAUDE.md](CLAUDE.md) (invariants).
+**Last revised:** 2026-06-25.
+**Companion docs:** [VISION.md](VISION.md) (where the platform goes — the multi-act expansion), [CLAUDE.md](CLAUDE.md) (architectural invariants).
 
-If a Linear ticket, hire, deal, or blog post does not defend one of the wedges in §2, it is a distraction.
+If a Linear ticket, hire, deal, or blog post does not defend one of the wedges in §2 — or pave the road to one of the expansion acts in [VISION.md](VISION.md) — it is a distraction.
+
+> **Scope note.** This doc governs **act one** (runtime supply chain) — the sharpest wedge and the thing we sell *today*. We are not a supply-chain company; we are a **code-to-runtime correlation** company, and supply chain is the first market for that primitive. The multi-act expansion (runtime-prioritized vulns → AI/model/MCP supply chain → runtime exploit detection → exposure management) lives in [VISION.md](VISION.md). The discipline list in §8 still holds: those are things we will not build *as detours*. They are different from the deliberate, sequenced expansion in VISION — which reuses the same wedge rather than diluting it.
 
 ---
 
@@ -147,7 +148,7 @@ Each bet is cheap to falsify. Bet 1 is cheapest — ship the corpus attribution 
 
 ## 11. Competitive read
 
-Full table in [docs/competitive-scorecard.md](docs/competitive-scorecard.md) (to be written). One-line summary:
+Full teardown in [docs/competitive-refinement.md](docs/competitive-refinement.md) (Sentinel vs Socket/Snyk/Endor/Phylum/Falco/Tetragon/Aqua/Sysdig); forward-looking expansion competition in [VISION.md §4](VISION.md). One-line summary:
 
 > Pre-install vendors see the package but not the syscall. Runtime vendors see the syscall but not the package. Platform vendors have breadth, not depth. **Sentinel is the only product that links the npm/pypi/maven package to the kernel event it caused, kills the misbehavior, and ships the forensics through a privacy boundary.**
 

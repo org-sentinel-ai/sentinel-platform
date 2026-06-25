@@ -15,9 +15,10 @@ flowchart LR
   Forensics --> Bot["Safe-Pin Bot<br/>(Node)"]
 ```
 
-For the canonical reference diagram and the protocol envelopes, see
-[`Sentinel-PRD.md`](https://github.com/org-sentinel-ai/sentinel-platform/blob/main/Sentinel-PRD.md)
-§2 and §4.
+For the canonical reference diagram and the protocol envelopes, see the
+[`README.md`](https://github.com/org-sentinel-ai/sentinel-platform/blob/main/README.md)
+architecture section and the proto contract in
+[`proto/sentinel/v1/`](https://github.com/org-sentinel-ai/sentinel-platform/tree/main/proto/sentinel/v1).
 
 ## Data plane
 

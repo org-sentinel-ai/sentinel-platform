@@ -42,7 +42,8 @@ type Spec struct {
 }
 
 // Policy is the top-level SentinelPolicy document. It matches the YAML shape
-// declared in the Sentinel-PRD.md.
+// mirrored by the SentinelPolicy CRD (see internal/crds) and documented in
+// docs/policy-reference.md.
 type Policy struct {
 	APIVersion string   `yaml:"apiVersion" json:"apiVersion"`
 	Kind       string   `yaml:"kind" json:"kind"`

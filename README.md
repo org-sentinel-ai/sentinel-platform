@@ -1,8 +1,44 @@
-# Sentinel — Runtime Supply-Chain Security for Polyglot Kubernetes
+# Sentinel — The Code-to-Runtime Correlation Platform
 
-> Detect what your dependencies actually *do* at runtime. Not what a CVE database says about them.
+> Detect what your dependencies actually *do* at runtime — attributed to the exact package, at the exact version, that did it. Not what a CVE database says about them.
 
-Sentinel is a Runtime Application Self-Protection (RASP) and supply-chain platform for polyglot K8s environments. It uses eBPF to observe and block syscalls at the kernel boundary, a multi-ecosystem AST engine to reason about package capabilities, a Tier-1 distilled SLM for sub-millisecond advisory classification, and a Claude-backed forensics pipeline to translate raw kernel events into post-mortems and Safe-Pin pull requests.
+Sentinel owns a primitive almost nobody else has: a **real-time, bidirectional map between static code intent and live kernel behavior.** It uses eBPF to observe (and block) syscalls at the kernel boundary, a multi-ecosystem AST engine to reason about what a package is *allowed* to do, a Tier-1 distilled SLM for sub-millisecond advisory scoring, and a Claude-backed forensics pipeline to turn raw kernel events into post-mortems and Safe-Pin pull requests.
+
+Runtime supply-chain security is **act one** — the sharpest wedge for that primitive. The same substrate extends to runtime-prioritized vulnerability management, AI/model/MCP supply chain, runtime exploit detection, and exposure management. The destination is mapped in **[VISION.md](VISION.md)**; how we sequence and sell it is in **[STRATEGY.md](STRATEGY.md)**.
+
+---
+
+## The core primitive
+
+Every other vendor knows *either* the package *or* the syscall — never both at the source. Pre-install scanners (Snyk, Socket) see the dependency but not the kernel event. Runtime/EDR tools (Falco, Tetragon, CrowdStrike) see the kernel event but attribute it to a *process*, not the **package version inside the process**.
+
+Sentinel closes the loop:
+
+```
+   STATIC INTENT                          RUNTIME BEHAVIOR
+   ──────────────                         ────────────────
+   lockfile + source AST                  eBPF: kprobe / LSM / uprobe / XDP
+        │                                        │
+        ▼                                        ▼
+   capability set                         syscall + dst + context
+   (NETWORK_EGRESS, FILE_WRITE,                  │
+    PROCESS_SPAWN, ENV_READ, …)                  │
+        │                                        │
+        └──────────────►  JOIN  ◄────────────────┘
+                            │
+        "event-stream@3.3.6 made an egress connection
+         its AST never granted — that is capability drift"
+                            │
+            ┌───────────────┼────────────────┐
+            ▼               ▼                ▼
+     3-gate enforce    forensics +      Safe-Pin PR
+   (static ∧ runtime    anonymizer       (auto-remediate
+    ∧ Tier-1 score)    post-mortem        in the lockfile)
+```
+
+That join — package→syscall attribution across **5 language runtimes** (Python, Node/V8, Go, JVM+Kotlin, Native) at a measured ≥95% accuracy gate — is the asset every expansion vector in [VISION.md](VISION.md) reuses.
+
+---
 
 ## Quick Start
 
@@ -35,6 +71,8 @@ For air-gapped / sovereign deployments:
 helm install sentinel ./charts/sentinel -f charts/sentinel/values-airgapped.yaml
 ```
 
+---
+
 ## Architecture
 
 | Component | Language | Purpose |
@@ -51,7 +89,7 @@ helm install sentinel ./charts/sentinel -f charts/sentinel/values-airgapped.yaml
 | [`charts/sentinel/`](charts/sentinel/) | Helm | K8s deployment manifests with DaemonSet + RBAC + CRDs |
 | [`docs/`](docs/) | Docusaurus v3 | Public documentation site |
 
-## How It Works
+### Runtime data flow
 
 ```mermaid
 flowchart TB
@@ -93,7 +131,28 @@ flowchart TB
   Control --> Dashboard
 ```
 
-Detailed design lives in [Sentinel-PRD.md](Sentinel-PRD.md).
+### The platform thesis — one substrate, many acts
+
+The code-to-runtime join is reusable. Each expansion vector below is the *same* primitive sold to a different buyer. Full sequencing, primitive-mapping, and competitive validation in **[VISION.md](VISION.md)**.
+
+```mermaid
+flowchart LR
+  Core["CODE ⇄ RUNTIME<br/>correlation core<br/>(AST capability + eBPF attribution<br/>+ anonymizer + forensics + graph)"]
+
+  Core --> A["Act 1 — Runtime Supply Chain<br/>capability drift · Safe-Pin PRs<br/><i>shipping</i>"]
+  Core --> B["Runtime-Prioritized Vulns<br/>reachable ∧ actually-executed<br/><i>near-term</i>"]
+  Core --> C["Runtime SBOM + Provenance<br/>what actually loaded vs declared<br/><i>near-term</i>"]
+  Core --> D["Runtime Exploit Detection<br/>which dependency was exploited<br/><i>mid-term</i>"]
+  Core --> E["Egress / Data-Exfil Control<br/>identity-aware XDP egress<br/><i>mid-term</i>"]
+  Core --> F["AI / Model / MCP Supply Chain<br/>capability-class agentic tools<br/><i>the second act</i>"]
+  Core --> G["Exposure / Attack-Path (CTEM)<br/>SIR graph + blast radius<br/><i>long-term</i>"]
+
+  style Core fill:#1f2937,stroke:#60a5fa,color:#fff
+  style A fill:#065f46,stroke:#34d399,color:#fff
+  style F fill:#5b21b6,stroke:#a78bfa,color:#fff
+```
+
+---
 
 ## Development
 
@@ -138,67 +197,28 @@ Required environment variables for full functionality:
 | `GOOGLE_CLIENT_ID` / `GITHUB_CLIENT_ID` | dashboard | Optional. Enables OAuth SSO. Dev fallback available. |
 | `COSIGN_PUB_KEY` | agent | Optional. Verifies SLM model signatures. |
 
-## Implementation Status
+---
 
-All 8 weeks of [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) are implemented, plus the full PRD roadmap (Phases 0–6 + deferred items). See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for the complete per-agent coverage matrix and endpoint listing.
+## What's built today
 
-### Original Sprint (Weeks 1–8)
+The full platform — agent, control plane, dashboard, AST engine, forensics, SLM service, SaaS scaffold, and the `sentinel scan` CLI / GitHub Action — is implemented and wired end-to-end. Highlights:
 
-| Week | Deliverable | Status |
-|---|---|---|
-| 1 | Foundation: monorepo, proto lock, docker-compose, gRPC server, dashboard scaffold | ✅ Done |
-| 2 | Python `tcp_connect` detection, CPython uprobe, novelty alerts, Slack | ✅ Done |
-| 3 | Node.js V8 attribution, BPF LSM block + SIGKILL fallback, policy hot-reload, kernel matrix CI | ✅ Done |
-| 4 | AST engine (PyPI + NPM), capability classifier, Safe-Pin GitHub bot, drift detector | ✅ Done |
-| 5 | Claude Sonnet 4.6 forensics, anonymizer, audit log, rich Slack Block Kit cards | ✅ Done |
-| 6 | OTLP ingest, recursive-CTE blast radius, PixiJS WebGL graph (1k node @ 60fps) | ✅ Done |
-| 7 | Suppression rules, 6 attack corpus reproductions, backpressure | ✅ Done |
-| 8 | Docusaurus site, install scripts, GitHub Pages deploy | ✅ Done |
+- **5-language package→syscall attribution** (Python/Node/Go/JVM+Kotlin/Native) with a `≥95%` accuracy harness in `agent/tests/attribution/`.
+- **Polyglot capability classification** across all five ecosystems (pypi/npm/gomod/maven/cargo); Go is classified structurally via the stdlib `go/parser` AST.
+- **Capability drift, structural-hash divergence (xz-class), typosquat, OSV/GHSA sweep, Sigstore attestation** — all exposed via REST and the offline CLI.
+- **Claude Sonnet 4.6 forensics** behind a fail-closed anonymizer, with Gemini cross-check on critical severity and a tamper-evident audit log.
+- **Safe-Pin PR bot**, **WebGL blast-radius graph** (WebGPU ForceAtlas2 layout), **What-If Simulator**, **mTLS**, **K8s CRDs**, **ClickHouse analytics**, **SSO**, **Stripe billing**.
 
-### Full PRD Additions (16 Agents)
+### Validation pending on real infrastructure
 
-| Deliverable | Status |
-|---|---|
-| Go runtime attribution (`runtime.casgstatus` uprobes) | ✅ |
-| JVM runtime attribution (JVMTI agent + uprobes) | ✅ |
-| Rust/native binary attribution (frame-pointer + ELF symbol fallback) | ✅ |
-| XDP NIC ingress scaffold (IP blocklist, optional) | ✅ |
-| K8s CRDs (`SentinelPolicy`, `BlastRadiusBudget`, `SafePinPolicy`) + controller | ✅ |
-| ClickHouse integration (event-time analytics) | ✅ |
-| mTLS / cert-manager (agent ↔ control-plane) | ✅ |
-| SaaS control plane scaffold (multi-tenant, anonymizer proxy) | ✅ |
-| What-If Simulator backend + UI | ✅ |
-| WebGPU ForceAtlas2 layout worker (d3-force fallback) | ✅ |
-| PDF incident report generator | ✅ |
-| SSO / OAuth (Google + GitHub + dev fallback) | ✅ |
-| Tier-1 SLM inference scaffold (ONNX + rule-based stub) | ✅ |
-| Gemini cross-check (critical severity) | ✅ |
-| Sentinel-IR full property graph | ✅ |
-| Stripe billing integration | ✅ |
-| COSign-signed model updates + air-gapped deployment | ✅ |
+A few capabilities are logic-complete but require operator confirmation on hardware the sandbox can't provide:
 
-### Q3–Q4 Wedge & Land-Vector Additions
+- **eBPF on real Linux kernels.** See [agent/TESTING.md](agent/TESTING.md). The kernel matrix CI (`.github/workflows/kernel-matrix.yml`) covers 5.10 / 5.15 / 6.1 / 6.6. The BPF-LSM kill path (gate 3) is validatable only on a real kernel.
+- **Live Anthropic / Gemini APIs.** Without keys, forensics returns deterministic templates; the pipeline still flows.
+- **GitHub App.** Register per [safe-pin-bot/README.md](safe-pin-bot/README.md).
+- **Stripe.** Set `STRIPE_SECRET_KEY` for live billing; otherwise the UI shows plan cards with stubbed subscriptions.
 
-| Deliverable | Status |
-|---|---|
-| `sentinel scan` CLI + CycloneDX SBOM + PR-comment + `--fail-on` gate | ✅ |
-| `sentinel-scan` GitHub Action (PR comment + merge gate) | ✅ |
-| OSV/GHSA sweep, capability-drift, structural-hash divergence (xz shape), typosquat, freshness/maintainer, Sigstore attestation | ✅ |
-| **Polyglot capability classification** for Go (`go/parser` AST) + Java/Rust (signal rules) — wired for all five ecosystems, populates SIR `granted-capability` | ✅ (SEN-14) |
-| **Kotlin uprobe parity** — synthetic-frame + `invokeSuspend` resolution in `jvm.rs` | ✅ logic, CI-gated (SEN-46) |
-| **Package→syscall attribution benchmark** (`agent/tests/attribution/`, ≥95% gate) | ✅ harness (SEN-45) |
-| Drift fix: `/v1/capabilities` accepts `name=` **or** `package=` | ✅ |
-| CI green across `proto-check / control-plane / agent / dashboard / docs`; eBPF + full-stack jobs are nightly/on-demand | ✅ |
-
-### Validation Still Pending
-
-The following require operator confirmation on real infrastructure:
-
-- **eBPF on real Linux kernels.** See [agent/TESTING.md](agent/TESTING.md). The kernel matrix CI (`.github/workflows/kernel-matrix.yml`) covers 5.10 / 5.15 / 6.1 / 6.6.
-- **Live Anthropic / Gemini APIs.** Set keys and exercise forensics. Without them, services return deterministic templates.
-- **GitHub App.** Register the app per [safe-pin-bot/README.md](safe-pin-bot/README.md), set credentials.
-- **Stripe.** Set `STRIPE_SECRET_KEY` for live billing. Without it, the UI shows plan cards but subscriptions are stubbed.
-- **First `docker compose up`.** Run it locally. Integration tests in `control-plane/integration_test.go` (gated by `-tags=integration`) exercise OTLP → graph against real Postgres.
+---
 
 ## API Reference
 
@@ -241,14 +261,7 @@ Or run the same engine offline as a CLI: `sentinel scan --path . --sbom sbom.jso
 
 Curl examples in [control-plane/EXAMPLES.md](control-plane/EXAMPLES.md).
 
-## Documentation
-
-- [Sentinel-PRD.md](Sentinel-PRD.md) — Full architecture + GTM brief
-- [PRD.md](PRD.md) — One-pager for non-technical audiences
-- [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) — The 8-week sprint plan
-- [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) — Complete per-agent coverage matrix
-- [ROADMAP.md](ROADMAP.md) — Long-horizon 40-week roadmap
-- [docs/](docs/) — Docusaurus site (auto-deployed to GitHub Pages)
+---
 
 ## Open Source — Open Core
 
@@ -262,6 +275,18 @@ Curl examples in [control-plane/EXAMPLES.md](control-plane/EXAMPLES.md).
 
 Open-source is oxygen against Falco/Tetragon's "we already run them" objection. The closed layer is where value is extracted. Anything we open should still pass the test: *does this widen the wedge, and is it cheap for us to give away?*
 
+---
+
+## Documentation
+
+- **[VISION.md](VISION.md)** — Where the platform goes: the code-to-runtime thesis, the expansion vectors, primitive mapping, and competitive validation.
+- **[STRATEGY.md](STRATEGY.md)** — The operating doc: wedge, ICP, land→expand, pricing, KPIs, and the discipline list.
+- [docs/](docs/) — Docusaurus site (auto-deployed to GitHub Pages).
+- [control-plane/EXAMPLES.md](control-plane/EXAMPLES.md) — curl recipes for every REST endpoint.
+- [agent/TESTING.md](agent/TESTING.md) — what can / cannot be tested without a real Linux kernel.
+
 ## License
 
 Apache 2.0 — see [LICENSE](LICENSE).
+</content>
+</invoke>

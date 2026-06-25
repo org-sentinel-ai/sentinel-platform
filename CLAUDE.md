@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Sentinel is a multi-language runtime supply-chain security platform. It uses eBPF to observe syscalls, a polyglot AST engine to classify package capabilities, a Tier-1 distilled SLM for sub-millisecond advisory classification, and a Claude-backed forensics pipeline to translate kernel events into Slack alerts and GitHub PRs. All eight weeks of [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) are implemented, plus the full PRD roadmap (Phases 0–6 + deferred items). See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for the complete per-component coverage matrix.
+Sentinel is a multi-language runtime supply-chain security platform — and, more fundamentally, a **code-to-runtime correlation platform**: it owns a real-time bidirectional map between static code intent and live kernel behavior. It uses eBPF to observe syscalls, a polyglot AST engine to classify package capabilities, a Tier-1 distilled SLM for sub-millisecond advisory classification, and a Claude-backed forensics pipeline to translate kernel events into Slack alerts and GitHub PRs. The full platform is implemented and wired end-to-end. Where the product goes next — and which repo primitive powers each expansion — is in [VISION.md](VISION.md); how it is sequenced and sold is in [STRATEGY.md](STRATEGY.md).
 
 ## Repository topology
 
@@ -224,8 +224,8 @@ These appear in the PRD as future work but are explicitly **out of scope** in th
 
 ## Read these before non-trivial work
 
-- [Sentinel-PRD.md](Sentinel-PRD.md) — Full architectural intent. The destination, not the current state.
-- [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) — What is actually implemented, with per-week coverage matrix and the list of validations the user must perform on real infrastructure.
+- [VISION.md](VISION.md) — Where the platform goes: the code-to-runtime thesis, the expansion vectors beyond runtime supply chain, the repo primitive that powers each, and competitive validation. The destination, not the current state.
+- [STRATEGY.md](STRATEGY.md) — The operating doc: wedge, ICP, land→expand, pricing, KPIs, and the discipline list of what we deliberately will not build.
 - [proto/sentinel/v1/](proto/sentinel/v1/) — The schema contract. Any inter-component change starts here.
 - [control-plane/EXAMPLES.md](control-plane/EXAMPLES.md) — curl recipes for every REST endpoint.
 - [agent/TESTING.md](agent/TESTING.md) — What can/cannot be tested without a real Linux kernel.

@@ -21,8 +21,8 @@ The following items are **not in the backlog by design**. Every quarter the pres
 > Every "no" defends the wedge. Every "yes" here makes us look more like Aqua and less like the thing we should be.
 
 For a parallel list of out-of-scope technical items, see:
-- [Sentinel-PRD.md - "What NOT to add"](Sentinel-PRD.md)
 - [CLAUDE.md - "What NOT to add"](CLAUDE.md)
+- [STRATEGY.md §8 - the discipline list](STRATEGY.md), and [VISION.md](VISION.md) for the expansion that *is* in scope (and why it reuses the wedge rather than diluting it).
 
 ## Developer Certificate of Origin
 
