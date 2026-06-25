@@ -13,8 +13,9 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-// AlertEnvelope is the payload we POST to the forensics service. It matches
-// the field set described in Sentinel-PRD.md §4.1 (Privacy Boundary).
+// AlertEnvelope is the payload we POST to the forensics service. Every field
+// here crosses the privacy boundary and must pass through the anonymizer
+// (forensics/app/anonymizer.py) before any Claude or Gemini call.
 type AlertEnvelope struct {
 	AlertID        string                 `json:"alert_id"`
 	Severity       string                 `json:"severity"`

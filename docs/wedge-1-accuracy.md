@@ -5,9 +5,9 @@
 > version, from which source line* issued it — across five runtimes. This
 > document defines how we **measure** that claim so it stays falsifiable.
 
-References: `STRATEGY.md` §2 (wedge #1), §10 (Bet 1); `Sentinel-PRD.md`
-§2.3; harness at [`agent/tests/attribution/`](../agent/tests/attribution/);
-ticket SEN-45.
+References: `STRATEGY.md` §2 (wedge #1), §10 (Bet 1); `VISION.md` (the
+core primitive every expansion act reuses); harness at
+[`agent/tests/attribution/`](../agent/tests/attribution/); ticket SEN-45.
 
 ## What "attribution" means
 
