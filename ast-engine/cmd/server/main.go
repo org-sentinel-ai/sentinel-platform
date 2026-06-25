@@ -5,9 +5,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"time"
@@ -23,6 +25,23 @@ import (
 )
 
 func main() {
+	healthcheck := flag.Bool("healthcheck", false, "Run healthcheck and exit")
+	flag.Parse()
+
+	if *healthcheck {
+		addr := os.Getenv("AST_LISTEN_ADDR")
+		if addr == "" {
+			addr = ":8081"
+		}
+		_, port, _ := net.SplitHostPort(addr)
+		resp, err := http.Get("http://localhost:" + port + "/healthz")
+		if err != nil || resp.StatusCode != http.StatusOK {
+			os.Exit(1)
+		}
+		resp.Body.Close()
+		os.Exit(0)
+	}
+
 	cacheDir := os.Getenv("AST_CACHE_DIR")
 	if cacheDir == "" {
 		cacheDir = "/var/cache/sentinel/ast"

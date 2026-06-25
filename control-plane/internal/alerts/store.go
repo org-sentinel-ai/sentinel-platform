@@ -126,7 +126,7 @@ func (s *Store) List(ctx context.Context, p ListParams) ([]Alert, int, error) {
 
 func (s *Store) GetByID(ctx context.Context, id string) (*Alert, error) {
 	// Accept either UUID or alert_id
-	query := `SELECT id, alert_id, created_at, resolved_at, severity, status, rule_id, rule_name, service_name, namespace, package_name, package_version, anomaly_type, score, blocked, safe_pin_pr_url, safe_pin_pr_status, post_mortem_url, assigned_to, notes FROM alerts WHERE id = $1 OR alert_id = $1`
+	query := `SELECT id, alert_id, created_at, resolved_at, severity, status, rule_id, rule_name, service_name, namespace, package_name, package_version, anomaly_type, score, blocked, safe_pin_pr_url, safe_pin_pr_status, post_mortem_url, assigned_to, notes FROM alerts WHERE id::text = $1 OR alert_id::text = $1`
 	row := s.pool.QueryRow(ctx, query, id)
 	var a Alert
 	var resolvedAt pgtype.Timestamp
@@ -160,7 +160,7 @@ func (s *Store) GetByID(ctx context.Context, id string) (*Alert, error) {
 }
 
 func (s *Store) UpdateStatus(ctx context.Context, id string, status string) error {
-	query := `UPDATE alerts SET status = $1, resolved_at = CASE WHEN $1 = 'RESOLVED' THEN now() ELSE resolved_at END WHERE id = $2 OR alert_id = $2`
+	query := `UPDATE alerts SET status = $1, resolved_at = CASE WHEN $1 = 'RESOLVED' THEN now() ELSE resolved_at END WHERE id::text = $2 OR alert_id::text = $2`
 	_, err := s.pool.Exec(ctx, query, status, id)
 	if err != nil {
 		return fmt.Errorf("update alert status: %w", err)

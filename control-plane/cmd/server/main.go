@@ -46,8 +46,19 @@ func main() {
 		forensicsURL   = flag.String("forensics-url", getEnv("FORENSICS_URL", "http://forensics:8082"), "Forensics service base URL")
 		saasURL        = flag.String("saas-url", getEnv("SENTINEL_SAAS_URL", ""), "SaaS control plane URL")
 		nextAuthSecret = flag.String("nextauth-secret", getEnv("NEXTAUTH_SECRET", ""), "NextAuth secret for JWT validation")
+		healthcheck    = flag.Bool("healthcheck", false, "Run healthcheck and exit")
 	)
 	flag.Parse()
+
+	if *healthcheck {
+		_, port, _ := net.SplitHostPort(*httpAddr)
+		resp, err := http.Get("http://localhost:" + port + "/health")
+		if err != nil || resp.StatusCode != http.StatusOK {
+			os.Exit(1)
+		}
+		resp.Body.Close()
+		os.Exit(0)
+	}
 
 	lvl, err := logrus.ParseLevel(*logLevel)
 	if err != nil {
