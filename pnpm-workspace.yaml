@@ -3,3 +3,8 @@ packages:
   - "ast-engine"
   - "safe-pin-bot"
   - "docs"
+allowBuilds:
+  '@clerk/shared': true
+  bufferutil: true
+  core-js: true
+  utf-8-validate: true

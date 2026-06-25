@@ -59,14 +59,11 @@ services:
     environment:
       NEXT_PUBLIC_API_URL: http://localhost:8080
       API_BASE_URL: http://control-plane:8080
-      AUTH_SECRET: ${AUTH_SECRET:-+RJ+ZX5qorlystsbwAFQGVfTxb2h5O4S9XFO4vra8+k=}
-      AUTH_TRUST_HOST: "true"
-      DASHBOARD_AUTH_EMAIL: ${DASHBOARD_AUTH_EMAIL:-admin@sentinel.local}
-      DASHBOARD_AUTH_PASSWORD: ${DASHBOARD_AUTH_PASSWORD:-sentinel}
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
-      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
-      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
-      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+    # Clerk keys (NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY + CLERK_SECRET_KEY) come from
+    # dashboard/.env.local — written by `clerk init`, gitignored. The build also
+    # reads .env.local from the build context to inline the publishable key.
+    env_file:
+      - dashboard/.env.local
     ports:
       - "3000:3000"
     depends_on:
