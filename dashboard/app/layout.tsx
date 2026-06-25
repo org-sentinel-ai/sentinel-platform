@@ -4,10 +4,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { QueryProvider } from "@/lib/query";
 import { ToastProvider } from "@/components/Toast";
-import { Geist } from "next/font/google";
+import { GeistSans } from "geist/font/sans";
 import { cn } from "@/lib/utils";
-
-const geist = Geist({subsets:['latin'],variable:'--font-sans'});
 
 export const metadata: Metadata = {
   title: "Sentinel — Runtime Security",
@@ -20,7 +18,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={cn("dark", geist.variable)}>
+    <html lang="en" className={cn("dark", GeistSans.variable)}>
       <body className="min-h-screen bg-background text-foreground">
         <ClerkProvider appearance={{ theme: shadcn }}>
           <QueryProvider>

@@ -3,11 +3,9 @@
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { useAuth } from "@clerk/nextjs";
+import { LandingAuthActions } from "@/components/LandingAuthActions";
 
 function MarketingHeader() {
-  const { isSignedIn } = useAuth();
-
   return (
     <header className="fixed top-0 left-0 right-0 z-50 border-b border-slate-800/60 bg-slate-950/80 backdrop-blur-lg">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
@@ -15,23 +13,7 @@ function MarketingHeader() {
           Sentinel
         </Link>
         <nav className="flex items-center gap-4">
-          {isSignedIn ? (
-            <Button asChild variant="default" size="sm">
-              <Link href="/dashboard">Go to dashboard</Link>
-            </Button>
-          ) : (
-            <>
-              <Link
-                href="/sign-in"
-                className="text-sm font-medium text-slate-300 transition hover:text-white"
-              >
-                Sign in
-              </Link>
-              <Button asChild size="sm">
-                <Link href="/sign-up">Get started</Link>
-              </Button>
-            </>
-          )}
+          <LandingAuthActions />
         </nav>
       </div>
     </header>
