@@ -1,5 +1,6 @@
 # Rust
 /target
+**/target/
 **/*.rs.bk
 Cargo.lock
 
@@ -13,6 +14,8 @@ Cargo.lock
 *.test
 *.out
 vendor/
+# Compiled attribution-harness scorer binary
+agent/tests/attribution/runner/runner
 
 # TypeScript build info
 *.tsbuildinfo

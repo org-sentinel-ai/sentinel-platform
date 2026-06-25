@@ -6,6 +6,7 @@
   "dependencies": {
     "@redis/client": "1.5.14",
     "axios": "1.6.8",
+    "cross-spawn": "7.0.6",
     "follow-redirects": "1.15.6"
   }
 }
