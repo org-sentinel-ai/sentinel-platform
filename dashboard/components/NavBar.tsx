@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { UserButton } from "@clerk/nextjs";
 
 const LINKS: { href: string; label: string }[] = [
   { href: "/alerts", label: "Alerts" },
@@ -18,10 +18,11 @@ const LINKS: { href: string; label: string }[] = [
 
 export function NavBar() {
   const pathname = usePathname() ?? "/";
-  const { data: session } = useSession();
 
-  const userName = session?.user?.name ?? "admin";
-  const userInitial = userName.charAt(0).toUpperCase();
+  // Auth pages render their own centered Clerk card — no app chrome there.
+  if (pathname.startsWith("/sign-in") || pathname.startsWith("/sign-up")) {
+    return null;
+  }
 
   return (
     <nav className="border-b border-slate-800 bg-slate-900/50 backdrop-blur">
@@ -53,14 +54,8 @@ export function NavBar() {
             );
           })}
         </ul>
-        <div className="ml-auto flex items-center gap-2 text-xs text-slate-400">
-          <span
-            aria-hidden="true"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-800 text-[10px] font-semibold uppercase tracking-wider text-slate-300"
-          >
-            {userInitial}
-          </span>
-          <span aria-label={`Signed in as ${userName}`}>{userName}</span>
+        <div className="ml-auto flex items-center gap-3">
+          <UserButton />
         </div>
       </div>
     </nav>

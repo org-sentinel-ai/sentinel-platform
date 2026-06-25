@@ -1,9 +1,14 @@
+import { ClerkProvider } from "@clerk/nextjs";
+import { shadcn } from "@clerk/ui/themes";
 import type { Metadata } from "next";
 import "./globals.css";
 import { QueryProvider } from "@/lib/query";
 import { ToastProvider } from "@/components/Toast";
 import { NavBar } from "@/components/NavBar";
-import { AuthProvider } from "@/components/AuthProvider";
+import { Geist } from "next/font/google";
+import { cn } from "@/lib/utils";
+
+const geist = Geist({subsets:['latin'],variable:'--font-sans'});
 
 export const metadata: Metadata = {
   title: "Sentinel — Runtime Security",
@@ -16,16 +21,16 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body className="bg-slate-950 text-slate-100 min-h-screen">
-        <AuthProvider>
+    <html lang="en" className={cn("dark", geist.variable)}>
+      <body className="min-h-screen">
+        <ClerkProvider appearance={{ theme: shadcn }}>
           <QueryProvider>
-            <ToastProvider>
-              <NavBar />
-              <main className="max-w-7xl mx-auto px-4 py-8">{children}</main>
-            </ToastProvider>
+          <ToastProvider>
+          <NavBar />
+          <main className="max-w-7xl mx-auto px-4 py-8">{children}</main>
+          </ToastProvider>
           </QueryProvider>
-        </AuthProvider>
+        </ClerkProvider>
       </body>
     </html>
   );
