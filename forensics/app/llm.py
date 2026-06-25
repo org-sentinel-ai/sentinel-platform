@@ -134,6 +134,20 @@ FEW_SHOT_ASSISTANT = json.dumps({
     },
 })
 
+# Anthropic tool-use definition.  Passing a tool with a JSON Schema
+# input_schema forces the model to emit structured data via a tool_use
+# content block instead of hand-rolling JSON in plain text.  This is
+# critical for small local models (8B etc.) that reliably produce
+# schema-valid output through tool-use but frequently omit fields or
+# malform JSON when asked to generate JSON text.
+FORENSICS_TOOLS = [
+    {
+        "name": "emit_forensics",
+        "description": "Emit the structured forensics analysis result",
+        "input_schema": ForensicsResponse.model_json_schema(),
+    },
+]
+
 
 class GeminiClient:
     """Optional Gemini Pro cross-check for CRITICAL incidents."""
@@ -307,12 +321,15 @@ class ForensicsLLM:
             self.audit.record_call(
                 tenant_id=tenant_id,
                 request=messages,
-                response=resp_text,
+                response=resp_text if isinstance(resp_text, str) else json.dumps(resp_text, default=str),
                 cost_usd=cost_usd,
             )
 
             try:
-                parsed = self._parse_and_validate(resp_text)
+                if isinstance(resp_text, dict):
+                    parsed = ForensicsResponse.model_validate(resp_text)
+                else:
+                    parsed = self._parse_and_validate(resp_text)
                 sev = (parsed.slack_card.severity or "").upper()
                 if sev == "CRITICAL" and self._gemini.enabled:
                     pm = PostMortem(
@@ -337,8 +354,14 @@ class ForensicsLLM:
         return self._template_response(anonymised_envelope)
 
     # ------------------------------------------------------------------
-    def _call_claude(self, messages) -> Tuple[str, float]:
-        """Invoke Claude with cached system prompt + few-shot."""
+    def _call_claude(self, messages) -> Tuple[Any, float]:
+        """Invoke Claude with tool-use + prompt caching + few-shot.
+
+        Tool-use forces structured output regardless of model quality.
+        Returns (structured dict from the tool_use block, cost) on
+        success, or (raw text string, cost) if the backend ignored
+        the tool_choice directive (fallback path).
+        """
         resp = self._client.messages.create(
             model=self.model,
             max_tokens=2048,
@@ -350,15 +373,22 @@ class ForensicsLLM:
                 }
             ],
             messages=messages,
+            tools=FORENSICS_TOOLS,
+            tool_choice={"type": "tool", "name": "emit_forensics"},
         )
-        # The Anthropic SDK returns a list of content blocks.
+        cost_usd = self._estimate_cost(resp)
+
+        # Preferred path: model called the emit_forensics tool.
+        for block in resp.content:
+            if getattr(block, "type", "") == "tool_use" and getattr(block, "name", "") == "emit_forensics":
+                return block.input, cost_usd
+
+        # Fallback: backends that ignore tool_choice return text blocks.
         text_parts = []
         for block in resp.content:
             if getattr(block, "type", "") == "text":
                 text_parts.append(block.text)
-        text = "".join(text_parts).strip()
-        cost_usd = self._estimate_cost(resp)
-        return text, cost_usd
+        return "".join(text_parts).strip(), cost_usd
 
     @staticmethod
     def _estimate_cost(resp) -> float:

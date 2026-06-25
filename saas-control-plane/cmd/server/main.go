@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -27,8 +28,19 @@ func main() {
 		logLevel     = flag.String("log-level", getEnv("SENTINEL_LOG_LEVEL", "info"), "Log level")
 		llmURL       = flag.String("llm-url", getEnv("SENTINEL_LLM_URL", ""), "Tier-2 LLM URL")
 		jwtSecretStr = flag.String("jwt-secret", getEnv("SENTINEL_JWT_SECRET", ""), "JWT secret for tenant tokens")
+		healthcheck  = flag.Bool("healthcheck", false, "Run healthcheck and exit")
 	)
 	flag.Parse()
+
+	if *healthcheck {
+		_, port, _ := net.SplitHostPort(*httpAddr)
+		resp, err := http.Get("http://localhost:" + port + "/health")
+		if err != nil || resp.StatusCode != http.StatusOK {
+			os.Exit(1)
+		}
+		resp.Body.Close()
+		os.Exit(0)
+	}
 
 	lvl, err := logrus.ParseLevel(*logLevel)
 	if err != nil {

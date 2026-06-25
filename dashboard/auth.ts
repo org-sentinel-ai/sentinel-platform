@@ -1,3 +1,4 @@
+import crypto from "crypto"
 import NextAuth from "next-auth"
 import Google from "next-auth/providers/google"
 import GitHub from "next-auth/providers/github"
@@ -23,26 +24,54 @@ if (process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET) {
   )
 }
 
-// Dev fallback credentials provider — only active when OAuth is not configured.
+// Email + password credentials provider.  Users are configured via env vars.
 providers.push(
   Credentials({
-    id: "dev-admin",
-    name: "Dev Admin",
+    id: "credentials",
+    name: "Email & Password",
     credentials: {
-      token: { label: "Token", type: "hidden" },
+      email: { label: "Email", type: "email" },
+      password: { label: "Password", type: "password" },
     },
-    async authorize() {
-      if (process.env.NODE_ENV === "production") return null
-      return {
-        id: "admin",
-        name: "Admin",
-        email: "admin@sentinel.local",
+    async authorize(credentials) {
+      const email = (credentials?.email as string || "").trim()
+      const password = credentials?.password as string || ""
+
+      let users: { email: string; password: string; name?: string }[]
+      try {
+        users = process.env.DASHBOARD_AUTH_USERS
+          ? JSON.parse(process.env.DASHBOARD_AUTH_USERS)
+          : [
+              {
+                email: process.env.DASHBOARD_AUTH_EMAIL || "admin@sentinel.local",
+                password: process.env.DASHBOARD_AUTH_PASSWORD || "sentinel",
+                name: "Admin",
+              },
+            ]
+      } catch {
+        users = [{ email: "admin@sentinel.local", password: "sentinel", name: "Admin" }]
       }
+
+      for (const user of users) {
+        if (user.email.toLowerCase() !== email.toLowerCase()) continue
+        const a = Buffer.from(user.password)
+        const b = Buffer.from(password)
+        const maxLen = Math.max(a.length, b.length)
+        const bufA = Buffer.alloc(maxLen)
+        a.copy(bufA)
+        const bufB = Buffer.alloc(maxLen)
+        b.copy(bufB)
+        if (crypto.timingSafeEqual(bufA, bufB)) {
+          return { id: user.email, email: user.email, name: user.name || "Admin" }
+        }
+      }
+      return null
     },
   })
 )
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
+  trustHost: true,
   providers,
   session: {
     strategy: "jwt",
