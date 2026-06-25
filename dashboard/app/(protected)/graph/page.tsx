@@ -2,27 +2,34 @@
 
 import { Suspense } from "react";
 import dynamic from "next/dynamic";
+import { PageHeader } from "@/components/PageHeader";
+import { Card } from "@/components/ui/card";
 
-// PixiJS pulls in WebGL bindings; render only on the client.
 const GraphCanvas = dynamic(() => import("./GraphCanvas"), {
   ssr: false,
   loading: () => (
-    <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-12 text-center text-slate-500">
+    <Card className="p-12 text-center text-muted-foreground">
       Loading graph engine…
-    </div>
+    </Card>
   ),
 });
 
 export default function GraphPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-12 text-center text-slate-500">
-          Loading…
-        </div>
-      }
-    >
-      <GraphCanvas />
-    </Suspense>
+    <div className="space-y-6">
+      <PageHeader
+        title="Blast Radius Graph"
+        description="Visualize service dependencies and blast radius."
+      />
+      <Suspense
+        fallback={
+          <Card className="p-12 text-center text-muted-foreground">
+            Loading…
+          </Card>
+        }
+      >
+        <GraphCanvas />
+      </Suspense>
+    </div>
   );
 }

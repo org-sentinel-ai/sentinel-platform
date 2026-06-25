@@ -11,6 +11,9 @@ import { policiesApi, type Policy, type PolicyAuditEntry } from "@/lib/api";
 import { CodeBlock } from "@/components/CodeBlock";
 import { Modal } from "@/components/Modal";
 import { useToast } from "@/components/Toast";
+import { Button } from "@/components/ui/button";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { PageHeader } from "@/components/PageHeader";
 
 export default function PolicyDetailPage() {
   const params = useParams();
@@ -32,13 +35,11 @@ export default function PolicyDetailPage() {
   const audit = useQuery<PolicyAuditEntry[]>({
     queryKey: ["policy-audit", name],
     queryFn: () => policiesApi.audit(name),
-    // Audit is best-effort; if the backend hasn't shipped it yet, fail soft.
     retry: false,
   });
 
   const del = useMutation({
     mutationFn: async () => {
-      // Optimistic removal from the policies list.
       const prev = qc.getQueryData<Policy[]>(["policies"]);
       if (prev) {
         qc.setQueryData<Policy[]>(
@@ -64,92 +65,97 @@ export default function PolicyDetailPage() {
     },
   });
 
-  if (isLoading) return <div className="text-slate-400">Loading policy…</div>;
-  if (error) {
+  if (isLoading) {
     return (
-      <div role="alert" className="text-rose-400">
-        Error: {(error as Error).message}
+      <div className="space-y-6">
+        <PageHeader title="Policy" />
+        <Card className="p-12 text-center text-muted-foreground">Loading policy…</Card>
       </div>
     );
   }
-  if (!policy) return <div className="text-slate-500">Policy not found</div>;
+  if (error) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Policy" />
+        <Card className="p-6 border-destructive/50 text-destructive">
+          Error: {(error as Error).message}
+        </Card>
+      </div>
+    );
+  }
+  if (!policy) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Policy" />
+        <Card className="p-12 text-center text-muted-foreground">Policy not found</Card>
+      </div>
+    );
+  }
 
   const yamlText = policy.yaml ?? toYaml(policy);
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold break-all">{policy.name}</h1>
-          <div className="mt-1 text-xs text-slate-500">
-            {policy.action} · created {new Date(policy.created_at).toLocaleString()}
-            {policy.expires_at ? ` · expires ${new Date(policy.expires_at).toLocaleString()}` : ""}
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => setConfirmOpen(true)}
-          aria-haspopup="dialog"
-          className="px-3 py-1.5 rounded bg-rose-500/10 text-rose-300 border border-rose-500/30 hover:bg-rose-500/20 transition text-sm"
-        >
-          Delete policy
-        </button>
-      </div>
+      <PageHeader
+        title={policy.name}
+        description={`${policy.action} · created ${new Date(policy.created_at).toLocaleString()}${policy.expires_at ? ` · expires ${new Date(policy.expires_at).toLocaleString()}` : ""}`}
+        actions={
+          <Button
+            variant="destructive"
+            onClick={() => setConfirmOpen(true)}
+            aria-haspopup="dialog"
+          >
+            Delete policy
+          </Button>
+        }
+      />
 
-      <section
-        aria-labelledby="yaml-title"
-        className="rounded-xl border border-slate-800 bg-slate-900/50 p-5"
-      >
-        <h2
-          id="yaml-title"
-          className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-3"
-        >
-          YAML
-        </h2>
-        <CodeBlock code={yamlText} language="yaml" />
-      </section>
+      <Card>
+        <CardHeader>
+          <CardTitle>YAML</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <CodeBlock code={yamlText} language="yaml" />
+        </CardContent>
+      </Card>
 
-      <section
-        aria-labelledby="audit-title"
-        className="rounded-xl border border-slate-800 bg-slate-900/50 p-5"
-      >
-        <h2
-          id="audit-title"
-          className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-3"
-        >
-          Audit log
-        </h2>
-        {audit.isLoading ? (
-          <div className="text-sm text-slate-500">Loading audit log…</div>
-        ) : audit.error || !audit.data ? (
-          <div className="text-sm text-slate-500">No audit entries.</div>
-        ) : audit.data.length === 0 ? (
-          <div className="text-sm text-slate-500">No audit entries.</div>
-        ) : (
-          <ul className="space-y-2" role="list">
-            {audit.data.map((e) => (
-              <li
-                key={e.id}
-                className="rounded border border-slate-800 bg-slate-950 p-3"
-              >
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-300 font-medium">
-                    {e.action}
-                  </span>
-                  <span className="text-slate-500">
-                    {e.actor} · {new Date(e.at).toLocaleString()}
-                  </span>
-                </div>
-                {e.diff ? (
-                  <pre className="mt-2 overflow-auto text-[11px] text-slate-400">
-                    {e.diff}
-                  </pre>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <Card>
+        <CardHeader>
+          <CardTitle>Audit log</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {audit.isLoading ? (
+            <div className="text-sm text-muted-foreground">Loading audit log…</div>
+          ) : audit.error || !audit.data ? (
+            <div className="text-sm text-muted-foreground">No audit entries.</div>
+          ) : audit.data.length === 0 ? (
+            <div className="text-sm text-muted-foreground">No audit entries.</div>
+          ) : (
+            <ul className="space-y-2" role="list">
+              {audit.data.map((e) => (
+                <li
+                  key={e.id}
+                  className="rounded border border-border bg-background p-3"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-foreground font-medium">
+                      {e.action}
+                    </span>
+                    <span className="text-muted-foreground">
+                      {e.actor} · {new Date(e.at).toLocaleString()}
+                    </span>
+                  </div>
+                  {e.diff ? (
+                    <pre className="mt-2 overflow-auto text-[11px] text-muted-foreground">
+                      {e.diff}
+                    </pre>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
 
       <Modal
         open={confirmOpen}
@@ -157,26 +163,21 @@ export default function PolicyDetailPage() {
         title="Delete policy?"
         footer={
           <>
-            <button
-              type="button"
-              onClick={() => setConfirmOpen(false)}
-              className="rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700"
-            >
+            <Button variant="outline" onClick={() => setConfirmOpen(false)}>
               Cancel
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="destructive"
               onClick={() => del.mutate()}
               disabled={del.isPending}
-              className="rounded border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-sm text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
             >
               {del.isPending ? "Deleting…" : "Delete"}
-            </button>
+            </Button>
           </>
         }
       >
-        <p className="text-sm text-slate-300">
-          This will permanently delete <code className="text-slate-100">{policy.name}</code>.
+        <p className="text-sm text-muted-foreground">
+          This will permanently delete <code className="text-foreground">{policy.name}</code>.
           Enforcement will stop immediately.
         </p>
       </Modal>

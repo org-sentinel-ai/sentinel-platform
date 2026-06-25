@@ -14,6 +14,9 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize from "rehype-sanitize";
 import { useToast } from "@/components/Toast";
+import { Button } from "@/components/ui/button";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { PageHeader } from "@/components/PageHeader";
 
 export default function ReportDetailPage() {
   const params = useParams();
@@ -51,25 +54,46 @@ export default function ReportDetailPage() {
     }
   }
 
-  if (isLoading)
-    return <div className="text-slate-400">Loading report…</div>;
-  if (error)
-    return <div className="text-rose-400">Error: {(error as Error).message}</div>;
-  if (!report) return <div className="text-slate-500">Report not found</div>;
+  if (isLoading) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Incident Report" />
+        <Card className="p-12 text-center text-muted-foreground">Loading report…</Card>
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Incident Report" />
+        <Card className="p-6 border-destructive/50 text-destructive">
+          Error: {(error as Error).message}
+        </Card>
+      </div>
+    );
+  }
+  if (!report) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Incident Report" />
+        <Card className="p-12 text-center text-muted-foreground">Report not found</Card>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">Incident Report</h1>
-        <button
-          type="button"
-          onClick={handleDownload}
-          disabled={downloading}
-          className="px-3 py-1.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20 transition text-sm disabled:opacity-50"
-        >
-          {downloading ? "Generating PDF…" : "Download PDF"}
-        </button>
-      </div>
+      <PageHeader
+        title="Incident Report"
+        actions={
+          <Button
+            onClick={handleDownload}
+            disabled={downloading}
+          >
+            {downloading ? "Generating PDF…" : "Download PDF"}
+          </Button>
+        }
+      />
 
       <ReportContent report={report} />
     </div>
@@ -81,132 +105,144 @@ function ReportContent({ report }: { report: IncidentReport }) {
 
   return (
     <div className="space-y-6">
-      <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-5">
-        <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-4">
-          Executive Summary
-        </h2>
-        <table className="w-full text-sm text-left">
-          <tbody className="divide-y divide-slate-800">
-            <SummaryRow label="Severity" value={alert.severity} />
-            <SummaryRow label="Service" value={alert.service_name || "—"} />
-            <SummaryRow
-              label="Package"
-              value={
-                alert.package_name
-                  ? `${alert.package_name}@${alert.package_version || "?"}`
-                  : "—"
-              }
-            />
-            <SummaryRow
-              label="Timestamp"
-              value={new Date(alert.created_at).toLocaleString()}
-            />
-            <SummaryRow label="Status" value={alert.status} />
-            <SummaryRow
-              label="Blocked"
-              value={alert.blocked ? "Yes" : "No"}
-            />
-          </tbody>
-        </table>
-      </section>
+      <Card>
+        <CardHeader>
+          <CardTitle>Executive Summary</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <table className="w-full text-sm text-left">
+            <tbody className="divide-y divide-border">
+              <SummaryRow label="Severity" value={alert.severity} />
+              <SummaryRow label="Service" value={alert.service_name || "—"} />
+              <SummaryRow
+                label="Package"
+                value={
+                  alert.package_name
+                    ? `${alert.package_name}@${alert.package_version || "?"}`
+                    : "—"
+                }
+              />
+              <SummaryRow
+                label="Timestamp"
+                value={new Date(alert.created_at).toLocaleString()}
+              />
+              <SummaryRow label="Status" value={alert.status} />
+              <SummaryRow
+                label="Blocked"
+                value={alert.blocked ? "Yes" : "No"}
+              />
+            </tbody>
+          </table>
+        </CardContent>
+      </Card>
 
-      <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-5">
-        <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-4">
-          Timeline
-        </h2>
-        <div className="space-y-3">
-          {events.map((ev, idx) => (
-            <div key={idx} className="flex gap-3 text-sm">
-              <span className="text-slate-500 shrink-0 w-40">
-                {new Date(ev.time).toLocaleString()}
-              </span>
-              <span className="text-slate-200">{ev.label}</span>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-5">
-        <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-4">
-          Blast Radius
-        </h2>
-        <div className="overflow-auto">
-          <BlastRadiusSVG graph={graph} blastRadius={blastRadius} />
-        </div>
-      </section>
-
-      <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-5">
-        <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-4">
-          Remediation
-        </h2>
-        {alert.safe_pin_patch ? (
-          <div className="space-y-2 text-sm">
-            <div className="flex justify-between">
-              <span className="text-slate-500">PR</span>
-              <a
-                href={alert.safe_pin_patch.pr_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-emerald-400 underline decoration-dotted hover:text-emerald-300"
-              >
-                {alert.safe_pin_patch.title}
-              </a>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Status</span>
-              <span className="text-slate-200">
-                {alert.safe_pin_patch.status}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">CI</span>
-              <span className="text-slate-200">
-                {alert.safe_pin_patch.ci_status ?? "—"}
-              </span>
-            </div>
-            {alert.safe_pin_patch.files_changed &&
-              alert.safe_pin_patch.files_changed.length > 0 && (
-                <div className="mt-2">
-                  <span className="text-slate-500">Files changed:</span>
-                  <ul className="mt-1 space-y-1">
-                    {alert.safe_pin_patch.files_changed.map((f) => (
-                      <li
-                        key={f}
-                        className="font-mono text-xs text-slate-300 bg-slate-800 px-2 py-1 rounded"
-                      >
-                        {f}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+      <Card>
+        <CardHeader>
+          <CardTitle>Timeline</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="space-y-3">
+            {events.map((ev, idx) => (
+              <div key={idx} className="flex gap-3 text-sm">
+                <span className="text-muted-foreground shrink-0 w-40">
+                  {new Date(ev.time).toLocaleString()}
+                </span>
+                <span className="text-foreground">{ev.label}</span>
+              </div>
+            ))}
           </div>
-        ) : (
-          <p className="text-sm text-slate-500">No Safe-Pin patch available.</p>
-        )}
-      </section>
+        </CardContent>
+      </Card>
 
-      <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-5">
-        <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-4">
-          MTTR Estimate
-        </h2>
-        <p className="text-sm text-slate-200">{formatMTTR(mttrSeconds)}</p>
-      </section>
+      <Card>
+        <CardHeader>
+          <CardTitle>Blast Radius</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="overflow-auto">
+            <BlastRadiusSVG graph={graph} blastRadius={blastRadius} />
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Remediation</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {alert.safe_pin_patch ? (
+            <div className="space-y-2 text-sm">
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">PR</span>
+                <a
+                  href={alert.safe_pin_patch.pr_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-primary underline decoration-dotted hover:text-primary/80"
+                >
+                  {alert.safe_pin_patch.title}
+                </a>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Status</span>
+                <span className="text-foreground">
+                  {alert.safe_pin_patch.status}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">CI</span>
+                <span className="text-foreground">
+                  {alert.safe_pin_patch.ci_status ?? "—"}
+                </span>
+              </div>
+              {alert.safe_pin_patch.files_changed &&
+                alert.safe_pin_patch.files_changed.length > 0 && (
+                  <div className="mt-2">
+                    <span className="text-muted-foreground">Files changed:</span>
+                    <ul className="mt-1 space-y-1">
+                      {alert.safe_pin_patch.files_changed.map((f) => (
+                        <li
+                          key={f}
+                          className="font-mono text-xs text-foreground bg-muted/50 px-2 py-1 rounded"
+                        >
+                          {f}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">No Safe-Pin patch available.</p>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>MTTR Estimate</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="text-sm text-foreground">{formatMTTR(mttrSeconds)}</p>
+        </CardContent>
+      </Card>
 
       {alert.post_mortem_md && (
-        <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-5">
-          <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-4">
-            Post-mortem
-          </h2>
-          <article className="prose-sentinel">
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              rehypePlugins={[rehypeSanitize]}
-            >
-              {alert.post_mortem_md}
-            </ReactMarkdown>
-          </article>
-        </section>
+        <Card>
+          <CardHeader>
+            <CardTitle>Post-mortem</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <article className="prose-sentinel">
+              <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
+                rehypePlugins={[rehypeSanitize]}
+              >
+                {alert.post_mortem_md}
+              </ReactMarkdown>
+            </article>
+          </CardContent>
+        </Card>
       )}
     </div>
   );
@@ -215,8 +251,8 @@ function ReportContent({ report }: { report: IncidentReport }) {
 function SummaryRow({ label, value }: { label: string; value: string }) {
   return (
     <tr>
-      <td className="py-2 text-slate-500 w-1/2">{label}</td>
-      <td className="py-2 text-slate-200 text-right">{value}</td>
+      <td className="py-2 text-muted-foreground w-1/2">{label}</td>
+      <td className="py-2 text-foreground text-right">{value}</td>
     </tr>
   );
 }
@@ -229,7 +265,7 @@ function BlastRadiusSVG({
   blastRadius?: BlastRadiusResponse;
 }) {
   if (!graph || graph.nodes.length === 0) {
-    return <div className="text-xs text-slate-500">No graph data available.</div>;
+    return <div className="text-xs text-muted-foreground">No graph data available.</div>;
   }
 
   const width = 600;
@@ -265,7 +301,7 @@ function BlastRadiusSVG({
       height={height}
       viewBox={`0 0 ${width} ${height}`}
       xmlns="http://www.w3.org/2000/svg"
-      className="bg-slate-900 rounded-lg border border-slate-800"
+      className="bg-card rounded-lg border border-border"
     >
       {graph.edges.map((edge, i) => {
         const s = positions.get(edge.source);
@@ -278,7 +314,7 @@ function BlastRadiusSVG({
             y1={s.y}
             x2={t.x}
             y2={t.y}
-            stroke="#334155"
+            stroke="hsl(var(--border))"
             strokeWidth={1}
           />
         );
@@ -293,13 +329,13 @@ function BlastRadiusSVG({
               cy={pos.y}
               r={6}
               fill={nodeColor(node.id)}
-              stroke="#0f172a"
+              stroke="hsl(var(--background))"
               strokeWidth={2}
             />
             <text
               x={pos.x}
               y={pos.y + 18}
-              fill="#94a3b8"
+              fill="hsl(var(--muted-foreground))"
               fontSize={10}
               textAnchor="middle"
               fontFamily="sans-serif"

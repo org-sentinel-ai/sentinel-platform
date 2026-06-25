@@ -2,6 +2,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { kpiApi } from "@/lib/api";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { PageHeader } from "@/components/PageHeader";
 
 export default function KPIsPage() {
   const { data, isLoading, error } = useQuery({
@@ -10,12 +12,20 @@ export default function KPIsPage() {
   });
 
   if (isLoading) {
-    return <div className="text-slate-400">Loading KPIs…</div>;
+    return (
+      <div className="space-y-6">
+        <PageHeader title="KPIs" />
+        <Card className="p-12 text-center text-muted-foreground">Loading KPIs…</Card>
+      </div>
+    );
   }
   if (error) {
     return (
-      <div role="alert" className="text-rose-400">
-        Error: {(error as Error).message}
+      <div className="space-y-6">
+        <PageHeader title="KPIs" />
+        <Card className="p-6 border-destructive/50 text-destructive">
+          Error: {(error as Error).message}
+        </Card>
       </div>
     );
   }
@@ -45,20 +55,23 @@ export default function KPIsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">KPIs</h1>
-      </div>
+      <PageHeader title="KPIs" />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {metrics.map((m) => (
-          <div
-            key={m.label}
-            className="rounded-xl border border-slate-800 bg-slate-900/50 p-6"
-          >
-            <div className="text-sm text-slate-400 mb-1">{m.label}</div>
-            <div className="text-3xl font-bold text-emerald-400">{m.value}</div>
-            <div className="text-xs text-slate-500 mt-2">Target: {m.target}</div>
-          </div>
+          <Card key={m.label}>
+            <CardHeader>
+              <CardTitle className="text-sm font-medium text-muted-foreground">
+                {m.label}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="text-3xl font-bold text-primary">{m.value}</div>
+              <div className="text-xs text-muted-foreground mt-2">
+                Target: {m.target}
+              </div>
+            </CardContent>
+          </Card>
         ))}
       </div>
     </div>

@@ -6,6 +6,12 @@ import { useQuery } from "@tanstack/react-query";
 import { alertsApi, fetchAlertForReport, type Alert } from "@/lib/api";
 import { generateIncidentPDF } from "@/lib/pdf";
 import { useToast } from "@/components/Toast";
+import { SeverityBadge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
+import { Card } from "@/components/ui/card";
+import { PageHeader } from "@/components/PageHeader";
+import { FileText } from "lucide-react";
 
 export default function ReportsPage() {
   const { data, isLoading, error } = useQuery({
@@ -48,126 +54,123 @@ export default function ReportsPage() {
     }
   }
 
-  if (isLoading) return <div className="text-slate-400">Loading reports…</div>;
-  if (error)
-    return <div className="text-rose-400">Error: {(error as Error).message}</div>;
+  if (isLoading) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Incident Reports" />
+        <Card className="p-12 text-center text-muted-foreground">Loading reports…</Card>
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Incident Reports" />
+        <Card className="p-6 border-destructive/50 text-destructive">
+          Error: {(error as Error).message}
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold">Incident Reports</h1>
+      <PageHeader
+        title="Incident Reports"
+        actions={
+          <div className="flex flex-wrap gap-3">
+            <select
+              value={severityFilter}
+              onChange={(e) => setSeverityFilter(e.target.value)}
+              className="rounded bg-background border border-border text-foreground text-sm px-3 py-1.5"
+            >
+              <option value="">All severities</option>
+              <option value="CRITICAL">Critical</option>
+              <option value="HIGH">High</option>
+              <option value="MEDIUM">Medium</option>
+              <option value="LOW">Low</option>
+            </select>
+            <input
+              type="date"
+              value={dateFrom}
+              onChange={(e) => setDateFrom(e.target.value)}
+              className="rounded bg-background border border-border text-foreground text-sm px-3 py-1.5"
+            />
+            <input
+              type="date"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              className="rounded bg-background border border-border text-foreground text-sm px-3 py-1.5"
+            />
+          </div>
+        }
+      />
 
-      <div className="flex flex-wrap gap-3">
-        <select
-          value={severityFilter}
-          onChange={(e) => setSeverityFilter(e.target.value)}
-          className="rounded bg-slate-900 border border-slate-700 text-slate-200 text-sm px-3 py-1.5"
-        >
-          <option value="">All severities</option>
-          <option value="CRITICAL">Critical</option>
-          <option value="HIGH">High</option>
-          <option value="MEDIUM">Medium</option>
-          <option value="LOW">Low</option>
-        </select>
-        <input
-          type="date"
-          value={dateFrom}
-          onChange={(e) => setDateFrom(e.target.value)}
-          className="rounded bg-slate-900 border border-slate-700 text-slate-200 text-sm px-3 py-1.5"
-        />
-        <input
-          type="date"
-          value={dateTo}
-          onChange={(e) => setDateTo(e.target.value)}
-          className="rounded bg-slate-900 border border-slate-700 text-slate-200 text-sm px-3 py-1.5"
-        />
-      </div>
-
-      <div className="rounded-xl border border-slate-800 bg-slate-900/50 overflow-hidden">
-        <table className="w-full text-sm text-left">
-          <thead className="bg-slate-800 text-slate-400 uppercase text-xs">
-            <tr>
-              <th className="px-4 py-3">ID</th>
-              <th className="px-4 py-3">Severity</th>
-              <th className="px-4 py-3">Service</th>
-              <th className="px-4 py-3">Package</th>
-              <th className="px-4 py-3">Created</th>
-              <th className="px-4 py-3 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-800">
+      <div className="rounded-xl border border-border overflow-hidden">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>ID</TableHead>
+              <TableHead>Severity</TableHead>
+              <TableHead>Service</TableHead>
+              <TableHead>Package</TableHead>
+              <TableHead>Created</TableHead>
+              <TableHead className="text-right">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {filtered.length === 0 && (
-              <tr>
-                <td
-                  colSpan={6}
-                  className="px-4 py-6 text-slate-500 text-center"
-                >
-                  No incidents match the filters.
-                </td>
-              </tr>
+              <TableRow>
+                <TableCell colSpan={6} className="text-muted-foreground text-center py-6">
+                  <div className="flex flex-col items-center gap-2">
+                    <FileText className="h-6 w-6" />
+                    No incidents match the filters.
+                  </div>
+                </TableCell>
+              </TableRow>
             )}
             {filtered.map((alert) => (
-              <tr
-                key={alert.id}
-                className="hover:bg-slate-800/50 transition"
-              >
-                <td className="px-4 py-3 font-mono text-slate-300">
+              <TableRow key={alert.id}>
+                <TableCell className="font-mono text-foreground">
                   {alert.alert_id.slice(0, 8)}
-                </td>
-                <td className="px-4 py-3">
+                </TableCell>
+                <TableCell>
                   <SeverityBadge severity={alert.severity} />
-                </td>
-                <td className="px-4 py-3 text-slate-200">
+                </TableCell>
+                <TableCell className="text-foreground">
                   {alert.service_name || "—"}
-                </td>
-                <td className="px-4 py-3 text-slate-200">
+                </TableCell>
+                <TableCell className="text-foreground">
                   {alert.package_name
                     ? `${alert.package_name}@${alert.package_version || "?"}`
                     : "—"}
-                </td>
-                <td className="px-4 py-3 text-slate-400">
+                </TableCell>
+                <TableCell className="text-muted-foreground">
                   {new Date(alert.created_at).toLocaleString()}
-                </td>
-                <td className="px-4 py-3 text-right">
+                </TableCell>
+                <TableCell className="text-right">
                   <div className="flex items-center justify-end gap-2">
                     <Link
                       href={`/reports/${alert.id}`}
-                      className="px-2 py-1 rounded border border-slate-700 text-slate-300 hover:bg-slate-800 transition text-xs"
+                      className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border border-input bg-background shadow-sm hover:bg-accent hover:text-accent-foreground h-8 rounded-md px-3 text-xs"
                     >
                       View HTML
                     </Link>
-                    <button
-                      type="button"
+                    <Button
+                      variant="outline"
+                      size="sm"
                       onClick={() => handleDownload(alert.id)}
                       disabled={downloadingId === alert.id}
-                      className="px-2 py-1 rounded border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10 transition text-xs disabled:opacity-50"
                     >
                       {downloadingId === alert.id ? "…" : "Download PDF"}
-                    </button>
+                    </Button>
                   </div>
-                </td>
-              </tr>
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       </div>
     </div>
-  );
-}
-
-function SeverityBadge({ severity }: { severity: string }) {
-  const color =
-    severity === "CRITICAL"
-      ? "text-rose-400 bg-rose-500/10 border-rose-500/20"
-      : severity === "HIGH"
-        ? "text-amber-400 bg-amber-500/10 border-amber-500/20"
-        : severity === "MEDIUM"
-          ? "text-yellow-400 bg-yellow-500/10 border-yellow-500/20"
-          : "text-slate-400 bg-slate-800 border-slate-700";
-  return (
-    <span
-      className={`inline-block px-2 py-0.5 rounded text-xs border ${color}`}
-    >
-      {severity}
-    </span>
   );
 }

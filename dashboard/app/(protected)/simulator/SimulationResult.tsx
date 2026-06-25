@@ -2,6 +2,7 @@
 
 import type { SimulationResponse } from "@/lib/api";
 import { ImpactChart } from "./ImpactChart";
+import { Card } from "@/components/ui/card";
 
 export function SimulationResult({ result }: { result: SimulationResponse }) {
   const broken = result.broken_paths ?? [];
@@ -11,7 +12,6 @@ export function SimulationResult({ result }: { result: SimulationResponse }) {
 
   return (
     <div className="space-y-6">
-      {/* Summary cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <SummaryCard
           title="Broken Paths"
@@ -30,17 +30,17 @@ export function SimulationResult({ result }: { result: SimulationResponse }) {
         />
       </div>
 
-      {/* Latency impact */}
       {latency && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-5">
-          <h3 className="text-sm font-semibold text-slate-200 mb-4">
-            Predicted Latency Impact
-          </h3>
-          <ImpactChart latency={latency} />
-        </div>
+        <Card>
+          <div className="p-5">
+            <h3 className="text-sm font-semibold text-foreground mb-4">
+              Predicted Latency Impact
+            </h3>
+            <ImpactChart latency={latency} />
+          </div>
+        </Card>
       )}
 
-      {/* Broken paths */}
       {broken.length > 0 && (
         <div className="rounded-xl border border-rose-500/20 bg-rose-500/5 p-5">
           <h3 className="text-sm font-semibold text-rose-300 mb-3">
@@ -66,7 +66,6 @@ export function SimulationResult({ result }: { result: SimulationResponse }) {
         </div>
       )}
 
-      {/* Degraded paths */}
       {degraded.length > 0 && (
         <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-5">
           <h3 className="text-sm font-semibold text-amber-300 mb-3">
@@ -93,9 +92,9 @@ export function SimulationResult({ result }: { result: SimulationResponse }) {
       )}
 
       {broken.length === 0 && degraded.length === 0 && surviving === 0 && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-8 text-center text-slate-500 text-sm">
+        <Card className="p-8 text-center text-muted-foreground text-sm">
           No impact predicted. The selected action may not affect any known paths.
-        </div>
+        </Card>
       )}
     </div>
   );
@@ -117,9 +116,9 @@ function SummaryCard({
   };
 
   return (
-    <div className={`rounded-xl border p-5 ${variantClasses[variant]}`}>
+    <Card className={`p-5 ${variantClasses[variant]}`}>
       <div className="text-sm opacity-80 mb-1">{title}</div>
       <div className="text-3xl font-bold">{value}</div>
-    </div>
+    </Card>
   );
 }

@@ -12,6 +12,11 @@ import {
   type Suppression,
 } from "@/lib/api";
 import { useToast } from "@/components/Toast";
+import { Button } from "@/components/ui/button";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
+import { PageHeader } from "@/components/PageHeader";
+import { Ban } from "lucide-react";
 
 type Scope = "service" | "package" | "dst_ip";
 const SCOPES: { value: Scope; label: string }[] = [
@@ -81,12 +86,20 @@ export default function SuppressionsPage() {
   });
 
   if (isLoading) {
-    return <div className="text-slate-400">Loading suppressions…</div>;
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Suppressions" />
+        <Card className="p-12 text-center text-muted-foreground">Loading suppressions…</Card>
+      </div>
+    );
   }
   if (error) {
     return (
-      <div role="alert" className="text-rose-400">
-        Error: {(error as Error).message}
+      <div className="space-y-6">
+        <PageHeader title="Suppressions" />
+        <Card className="p-6 border-destructive/50 text-destructive">
+          Error: {(error as Error).message}
+        </Card>
       </div>
     );
   }
@@ -95,7 +108,7 @@ export default function SuppressionsPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold">Suppressions</h1>
+      <PageHeader title="Suppressions" />
 
       <CreateSuppressionForm
         onSubmit={(body) => create.mutate(body)}
@@ -103,55 +116,56 @@ export default function SuppressionsPage() {
       />
 
       {rows.length === 0 ? (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-12 text-center text-slate-500">
-          No suppressions configured.
-        </div>
+        <Card className="p-12 text-center text-muted-foreground flex flex-col items-center gap-2">
+          <Ban className="h-8 w-8" />
+          <span>No suppressions configured.</span>
+        </Card>
       ) : (
-        <div className="rounded-xl border border-slate-800 overflow-hidden">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-slate-900/80 text-slate-400">
-              <tr>
-                <th className="px-4 py-3 font-medium">Scope</th>
-                <th className="px-4 py-3 font-medium">Value</th>
-                <th className="px-4 py-3 font-medium">Expires</th>
-                <th className="px-4 py-3 font-medium">Created</th>
-                <th className="px-4 py-3 font-medium">By</th>
-                <th className="px-4 py-3 font-medium" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800">
+        <div className="rounded-xl border border-border overflow-hidden">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Scope</TableHead>
+                <TableHead>Value</TableHead>
+                <TableHead>Expires</TableHead>
+                <TableHead>Created</TableHead>
+                <TableHead>By</TableHead>
+                <TableHead />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {rows.map((s) => (
-                <tr key={s.id} className="hover:bg-slate-900/30 transition">
-                  <td className="px-4 py-3 text-slate-300">{s.scope}</td>
-                  <td className="px-4 py-3 text-slate-200 font-mono text-xs">
+                <TableRow key={s.id}>
+                  <TableCell className="text-foreground">{s.scope}</TableCell>
+                  <TableCell className="text-foreground font-mono text-xs">
                     {s.value}
-                  </td>
-                  <td className="px-4 py-3 text-slate-500">
+                  </TableCell>
+                  <TableCell className="text-muted-foreground">
                     {s.expires_at
                       ? new Date(s.expires_at).toLocaleString()
                       : "never"}
-                  </td>
-                  <td className="px-4 py-3 text-slate-500">
+                  </TableCell>
+                  <TableCell className="text-muted-foreground">
                     {new Date(s.created_at).toLocaleString()}
-                  </td>
-                  <td className="px-4 py-3 text-slate-400">
+                  </TableCell>
+                  <TableCell className="text-muted-foreground">
                     {s.created_by || "—"}
-                  </td>
-                  <td className="px-4 py-3">
-                    <button
-                      type="button"
+                  </TableCell>
+                  <TableCell>
+                    <Button
+                      variant="destructive"
+                      size="sm"
                       onClick={() => del.mutate(s.id)}
                       disabled={del.isPending}
-                      className="text-xs text-rose-300 hover:text-rose-200 disabled:opacity-50"
                       aria-label={`Delete suppression ${s.scope}=${s.value}`}
                     >
                       Delete
-                    </button>
-                  </td>
-                </tr>
+                    </Button>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       )}
     </div>
@@ -182,77 +196,75 @@ function CreateSuppressionForm({
   }
 
   return (
-    <form
-      onSubmit={submit}
-      className="rounded-xl border border-slate-800 bg-slate-900/50 p-5"
-      aria-labelledby="create-supp-title"
-    >
-      <h2 id="create-supp-title" className="text-sm font-semibold text-slate-300 mb-4">
-        Create suppression
-      </h2>
+    <Card>
+      <form
+        onSubmit={submit}
+        aria-labelledby="create-supp-title"
+      >
+        <CardHeader>
+          <CardTitle id="create-supp-title">Create suppression</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <fieldset className="mb-4">
+            <legend className="mb-2 text-xs font-medium text-muted-foreground">
+              Scope
+            </legend>
+            <div className="flex flex-wrap gap-3">
+              {SCOPES.map((s) => (
+                <label key={s.value} className="inline-flex items-center gap-2 text-sm text-foreground">
+                  <input
+                    type="radio"
+                    name="scope"
+                    value={s.value}
+                    checked={scope === s.value}
+                    onChange={() => setScope(s.value)}
+                    className="accent-emerald-500"
+                  />
+                  {s.label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
 
-      <fieldset className="mb-4">
-        <legend className="mb-2 text-xs font-medium text-slate-400">
-          Scope
-        </legend>
-        <div className="flex flex-wrap gap-3">
-          {SCOPES.map((s) => (
-            <label key={s.value} className="inline-flex items-center gap-2 text-sm text-slate-200">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-muted-foreground">
+                Value
+              </span>
               <input
-                type="radio"
-                name="scope"
-                value={s.value}
-                checked={scope === s.value}
-                onChange={() => setScope(s.value)}
-                className="accent-emerald-500"
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+                required
+                placeholder={
+                  scope === "service"
+                    ? "billing"
+                    : scope === "package"
+                      ? "left-pad@1.3.0"
+                      : "203.0.113.0/24"
+                }
+                className="w-full rounded border border-border bg-background px-2 py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:outline-none focus:ring-1 focus:ring-primary/40"
               />
-              {s.label}
             </label>
-          ))}
-        </div>
-      </fieldset>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-muted-foreground">
+                Expires (optional)
+              </span>
+              <input
+                type="datetime-local"
+                value={expiresAt}
+                onChange={(e) => setExpiresAt(e.target.value)}
+                className="w-full rounded border border-border bg-background px-2 py-1.5 text-sm text-foreground focus:border-primary/50 focus:outline-none focus:ring-1 focus:ring-primary/40"
+              />
+            </label>
+          </div>
 
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <label className="block">
-          <span className="mb-1 block text-xs font-medium text-slate-400">
-            Value
-          </span>
-          <input
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            required
-            placeholder={
-              scope === "service"
-                ? "billing"
-                : scope === "package"
-                  ? "left-pad@1.3.0"
-                  : "203.0.113.0/24"
-            }
-            className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/50 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
-          />
-        </label>
-        <label className="block">
-          <span className="mb-1 block text-xs font-medium text-slate-400">
-            Expires (optional)
-          </span>
-          <input
-            type="datetime-local"
-            value={expiresAt}
-            onChange={(e) => setExpiresAt(e.target.value)}
-            className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100 focus:border-emerald-500/50 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
-          />
-        </label>
-      </div>
-
-      <div className="mt-4 flex justify-end">
-        <button
-          type="submit"
-          disabled={submitting || !value.trim()}
-          className="rounded border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-sm text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
-        >
-          {submitting ? "Creating…" : "Create suppression"}
-        </button>
-      </div>
-    </form>
+          <div className="mt-4 flex justify-end">
+            <Button type="submit" disabled={submitting || !value.trim()}>
+              {submitting ? "Creating…" : "Create suppression"}
+            </Button>
+          </div>
+        </CardContent>
+      </form>
+    </Card>
   );
 }
