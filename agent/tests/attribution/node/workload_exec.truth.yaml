@@ -1,0 +1,19 @@
+# Ground truth for workload_exec.js (SEN-45 Node.js attribution).
+# Schema: see ../python/workload_connect.truth.yaml.
+#
+# Tests third-party npm package attribution for the PROCESS_SPAWN
+# (execve) syscall path.  cross-spawn wraps child_process.spawn() and
+# is a standard npm package installed under node_modules/, so the agent
+# extracts `cross-spawn` from the V8 perf-map symbol path.
+workload: workload_exec.js
+description: >
+  One execve() issued from cross-spawn's child_process wrapper.
+  Validates node_modules npm package attribution for process spawn
+  syscalls.
+expected:
+  - ecosystem: nodejs
+    package: cross-spawn
+    version: 7.0.6
+    source_file: /opt/attrbench/node/node_modules/cross-spawn/index.js
+    line: 0
+    syscall: execve

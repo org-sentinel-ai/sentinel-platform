@@ -1,7 +1,60 @@
 use chrono::{DateTime, Utc};
 use prost_types::Timestamp;
+use std::io::Write;
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tracing::{error, info};
+use tracing::{info, warn};
+
+/// Path of the attribution-benchmark NDJSON sink, read once from
+/// `SENTINEL_ATTRBENCH_NDJSON`. `None` (the default) disables the sink
+/// entirely — this tap exists only for the package→syscall attribution
+/// accuracy harness (agent/tests/attribution), never in production.
+fn attrbench_sink_path() -> Option<&'static str> {
+    static SINK: OnceLock<Option<String>> = OnceLock::new();
+    SINK.get_or_init(|| std::env::var("SENTINEL_ATTRBENCH_NDJSON").ok())
+        .as_deref()
+}
+
+/// Serialize the attribution tuple of one event to a single NDJSON line,
+/// with field names mirroring proto `sentinel.v1.Event` exactly so the Go
+/// scorer's `Attribution` struct (tests/attribution/runner/score.go) can
+/// decode it verbatim. Pure (no I/O) so it is unit-testable without env.
+fn attrbench_line(ev: &EventBuilder) -> String {
+    // Hand-built so the key order is stable and the dependency surface is
+    // just serde_json's string escaping (handles quotes/backslashes in
+    // file paths). Numeric line_number is emitted unquoted.
+    serde_json::json!({
+        "language": ev.language,
+        "package_name": ev.package_name,
+        "package_version": ev.package_version,
+        "file_name": ev.file_name,
+        "line_number": ev.line_number,
+        "syscall_name": ev.syscall_name,
+    })
+    .to_string()
+}
+
+/// Best-effort append of one attribution record to the benchmark sink.
+/// Never panics and never propagates errors: a failing debug tap must not
+/// disturb the agent's real event path. No-op when the sink is unset.
+fn write_attrbench(ev: &EventBuilder) {
+    let Some(path) = attrbench_sink_path() else {
+        return;
+    };
+    let line = attrbench_line(ev);
+    match std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        Ok(mut f) => {
+            if let Err(e) = writeln!(f, "{line}") {
+                warn!(error = %e, path, "attrbench sink write failed");
+            }
+        }
+        Err(e) => warn!(error = %e, path, "attrbench sink open failed"),
+    }
+}
 
 /// Grooms raw events into TelemetryEnvelope and ships them to the
 /// control plane via gRPC.
@@ -36,6 +89,11 @@ impl TelemetryPipeline {
         &mut self,
         event: crate::telemetry::EventBuilder,
     ) -> anyhow::Result<()> {
+        // Attribution-accuracy harness tap: when SENTINEL_ATTRBENCH_NDJSON is
+        // set, mirror this event's resolution tuple to the NDJSON sink the Go
+        // scorer reads. No-op (and zero cost beyond one branch) otherwise.
+        write_attrbench(&event);
+
         // Week 2: gRPC SubmitEvent call to control plane.
         // For now, log the structured event so integration tests can grep it.
         info!(
@@ -200,5 +258,55 @@ impl EventBuilder {
 
     pub fn build(self) -> Self {
         self
+    }
+}
+
+#[cfg(test)]
+mod attrbench_tests {
+    use super::*;
+
+    #[test]
+    fn attrbench_line_matches_runner_schema() {
+        // Field names + types must decode into the Go scorer's Attribution
+        // struct (tests/attribution/runner/score.go). A node "scoped" event.
+        let ev = EventBuilder::new()
+            .language("nodejs")
+            .package_name("cross-spawn")
+            .package_version("7.0.6")
+            .file_name("/opt/attrbench/node/node_modules/cross-spawn/index.js")
+            .line_number(0)
+            .syscall_name("tcp_connect");
+
+        let line = attrbench_line(&ev);
+        let v: serde_json::Value = serde_json::from_str(&line).expect("valid JSON");
+        assert_eq!(v["language"], "nodejs");
+        assert_eq!(v["package_name"], "cross-spawn");
+        assert_eq!(v["package_version"], "7.0.6");
+        assert_eq!(
+            v["file_name"],
+            "/opt/attrbench/node/node_modules/cross-spawn/index.js"
+        );
+        assert_eq!(v["line_number"], 0); // numeric, not a string
+        assert_eq!(v["syscall_name"], "tcp_connect");
+    }
+
+    #[test]
+    fn attrbench_line_escapes_paths() {
+        // Windows-ish path with backslashes must stay valid JSON.
+        let ev = EventBuilder::new()
+            .language("native")
+            .file_name(r#"/weird/"quoted"\path"#)
+            .syscall_name("openat");
+        let line = attrbench_line(&ev);
+        let v: serde_json::Value = serde_json::from_str(&line).expect("escaped JSON parses");
+        assert_eq!(v["file_name"], r#"/weird/"quoted"\path"#);
+    }
+
+    #[test]
+    fn write_attrbench_is_noop_without_env() {
+        // With the env unset in this test process, the sink must not panic
+        // and must not create files.
+        let ev = EventBuilder::new().syscall_name("tcp_connect");
+        write_attrbench(&ev); // no panic, no path → no-op
     }
 }

@@ -1,7 +1,11 @@
 # Rust
 /target
+**/target/
 **/*.rs.bk
 Cargo.lock
+# ...but DO track the agent binary's lockfile: leaving it untracked let the
+# aya 0.12-vs-0.13 dependency drift go unnoticed until the build broke.
+!agent/Cargo.lock
 
 # Go
 /bin/
@@ -13,6 +17,8 @@ Cargo.lock
 *.test
 *.out
 vendor/
+# Compiled attribution-harness scorer binary
+agent/tests/attribution/runner/runner
 
 # TypeScript build info
 *.tsbuildinfo

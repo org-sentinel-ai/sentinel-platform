@@ -11,7 +11,7 @@ path = "src/lib.rs"
 # eBPF userspace runtime — Linux only.  We keep these as non-target-conditional
 # deps because they compile cleanly on macOS (they only fail at *runtime* when
 # the bpf() syscall is invoked), so the agent still cargo-builds on dev hosts.
-aya = { version = "0.12", features = ["async_tokio"] }
+aya = { version = "0.13", features = ["async_tokio"] }
 aya-log = "0.2"
 
 # Async runtime + utilities
@@ -32,7 +32,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 log = "0.4"
 
 # CLI / errors / IDs / time
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 anyhow = "1"
 thiserror = "1"
 uuid = { version = "1", features = ["v4", "serde"] }
@@ -44,7 +44,7 @@ serde_json = "1"
 # discovery.  Both are pure-Rust, no_std-compatible at the parser layer
 # (we use them in std mode here), and compile on macOS so the agent
 # still builds on developer hosts.
-goblin = { version = "0.8", default-features = false, features = ["std", "elf32", "elf64", "endian_fd"] }
+goblin = { version = "0.8", features = ["std", "elf32", "elf64", "endian_fd"] }
 gimli = { version = "0.30", default-features = false, features = ["read", "std"] }
 
 # Linux-only raw syscalls (process_vm_readv, ptrace).  Required for

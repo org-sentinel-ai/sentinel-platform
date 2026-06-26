@@ -289,7 +289,6 @@ fn resolve_kotlin_frame(mut frame: JvmFrameInfo) -> JvmFrameInfo {
     let declaring_class = strip_synthetic_suffix(&frame.class_name);
     frame.synthetic = false;
     frame.package_name = package_of(&declaring_class);
-    frame.class_name = declaring_class;
 
     // For suspend state machines / lambda bodies the JVM method name is
     // itself synthetic (`invokeSuspend`, `invoke`).  Kotlin names the
@@ -297,11 +296,14 @@ fn resolve_kotlin_frame(mut frame: JvmFrameInfo) -> JvmFrameInfo {
     // `PaymentService$charge$1` is the lambda/continuation for `charge` —
     // so recover the declared function name from the first synthetic
     // segment when the JVM method is one of the generated entrypoints.
+    // (`leaf` borrows `frame.class_name`, so this must precede the
+    // reassignment below.)
     if is_suspend_state_machine_method(&frame.method_name) {
         if let Some(declared) = declared_fn_from_synthetic_leaf(leaf) {
             frame.method_name = declared;
         }
     }
+    frame.class_name = declaring_class;
     frame
 }
 

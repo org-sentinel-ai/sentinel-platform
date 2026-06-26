@@ -143,14 +143,15 @@ pub(crate) fn check_elf_for_frame_pointers(data: &[u8]) -> bool {
         _ => return false,
     };
 
-    for note in elf.iter_note_sections(data, Some(".note.gnu.property")) {
-        if let Ok(notes) = note {
-            for note in notes {
-                if note.n_type == NT_GNU_PROPERTY_TYPE_0 {
-                    if check_property_note_for_frame_pointer(note.desc) {
-                        return true;
-                    }
-                }
+    // goblin 0.8: iter_note_sections returns Option<NoteIterator>, and the
+    // iterator yields Result<Note>. flatten() drops the Option layer and skips
+    // malformed notes.
+    if let Some(notes) = elf.iter_note_sections(data, Some(".note.gnu.property")) {
+        for note in notes.flatten() {
+            if note.n_type == NT_GNU_PROPERTY_TYPE_0
+                && check_property_note_for_frame_pointer(note.desc)
+            {
+                return true;
             }
         }
     }
@@ -242,8 +243,8 @@ fn resolve_frame_pointer(tgid: u32, _user_ip: u64) -> Option<NativeFrameInfo> {
         if libc::ptrace(
             libc::PTRACE_ATTACH,
             pid,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
+            std::ptr::null_mut::<libc::c_void>(),
+            std::ptr::null_mut::<libc::c_void>(),
         ) < 0
         {
             trace!(pid, "native: PTRACE_ATTACH failed");
@@ -254,8 +255,8 @@ fn resolve_frame_pointer(tgid: u32, _user_ip: u64) -> Option<NativeFrameInfo> {
             let _ = libc::ptrace(
                 libc::PTRACE_DETACH,
                 pid,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
+                std::ptr::null_mut::<libc::c_void>(),
+                std::ptr::null_mut::<libc::c_void>(),
             );
             return None;
         }
@@ -267,8 +268,8 @@ fn resolve_frame_pointer(tgid: u32, _user_ip: u64) -> Option<NativeFrameInfo> {
             let _ = libc::ptrace(
                 libc::PTRACE_DETACH,
                 pid,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
+                std::ptr::null_mut::<libc::c_void>(),
+                std::ptr::null_mut::<libc::c_void>(),
             );
             return None;
         }
@@ -278,21 +279,27 @@ fn resolve_frame_pointer(tgid: u32, _user_ip: u64) -> Option<NativeFrameInfo> {
             if libc::ptrace(
                 libc::PTRACE_GETREGS,
                 pid,
-                std::ptr::null_mut(),
+                std::ptr::null_mut::<libc::c_void>(),
                 &mut regs as *mut _ as *mut libc::c_void,
             ) < 0
             {
                 let _ = libc::ptrace(
                     libc::PTRACE_DETACH,
                     pid,
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
+                    std::ptr::null_mut::<libc::c_void>(),
+                    std::ptr::null_mut::<libc::c_void>(),
                 );
                 return None;
             }
         }
 
+        // `regs` only exists on x86_64 (see the cfg'd block above); on other
+        // arches the non-x86_64 branch already returned None before reaching
+        // here, so this seed value is dead code there but must still type-check.
+        #[cfg(target_arch = "x86_64")]
         let mut rbp = regs.rbp;
+        #[cfg(not(target_arch = "x86_64"))]
+        let mut rbp: u64 = 0;
         let mut found = None;
 
         for _ in 0..16 {
@@ -343,8 +350,8 @@ fn resolve_frame_pointer(tgid: u32, _user_ip: u64) -> Option<NativeFrameInfo> {
         let _ = libc::ptrace(
             libc::PTRACE_DETACH,
             pid,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
+            std::ptr::null_mut::<libc::c_void>(),
+            std::ptr::null_mut::<libc::c_void>(),
         );
         found
     }
@@ -509,12 +516,10 @@ pub(crate) fn resolve_elf_symbol_bytes(
 }
 
 pub(crate) fn read_build_id(elf: &goblin::elf::Elf, data: &[u8]) -> String {
-    for note in elf.iter_note_sections(data, Some(".note.gnu.build-id")) {
-        if let Ok(notes) = note {
-            for note in notes {
-                if note.n_type == NT_GNU_BUILD_ID {
-                    return note.desc.iter().map(|b| format!("{:02x}", b)).collect();
-                }
+    if let Some(notes) = elf.iter_note_sections(data, Some(".note.gnu.build-id")) {
+        for note in notes.flatten() {
+            if note.n_type == NT_GNU_BUILD_ID {
+                return note.desc.iter().map(|b| format!("{:02x}", b)).collect();
             }
         }
     }
@@ -740,6 +745,15 @@ mod tests {
 
         let mut data_offset = size_of::<Ehdr64>() as u64;
 
+        // Final section index of `.strtab` (index 0 is the NULL section, so
+        // each requested section sits at position+1). `.symtab` must point its
+        // sh_link at this and declare sh_entsize, or parsers can't iterate it.
+        let strtab_idx = section_names
+            .iter()
+            .position(|n| *n == ".strtab")
+            .map(|p| (p + 1) as u32)
+            .unwrap_or(0);
+
         // Create section headers for the requested names with empty data,
         // unless overridden by extra_sections.
         for name in section_names {
@@ -769,10 +783,12 @@ mod tests {
                 sh_addr: 0,
                 sh_offset: data_offset,
                 sh_size: data.len() as u64,
-                sh_link: 0,
+                // .symtab links to its string table and declares the Elf64_Sym
+                // entry size so parsers can walk the symbol entries.
+                sh_link: if *name == ".symtab" { strtab_idx } else { 0 },
                 sh_info: 0,
                 sh_addralign: 1,
-                sh_entsize: 0,
+                sh_entsize: if *name == ".symtab" { 24 } else { 0 },
             });
             data_offset += aligned_size;
         }

@@ -8,7 +8,7 @@
 
 use aya_ebpf::{
     macros::{map, xdp},
-    maps::{HashMap, LpmTrie},
+    maps::{lpm_trie::Key, HashMap, LpmTrie},
     programs::XdpContext,
 };
 use aya_log_ebpf::info;
@@ -18,16 +18,11 @@ const ETH_P_IP: u16 = 0x0800;
 const XDP_DROP: u32 = 1;
 const XDP_PASS: u32 = 2;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Ipv4LpmKey {
-    pub prefix_len: u32,
-    pub addr: u32,
-}
-
 /// Blocked source IPs / CIDRs.  Value is non-zero when present.
+/// Keyed by `Key<u32>` (prefix length + the 4 address bytes) — the same
+/// on-wire layout the userspace side writes (agent/src/xdp.rs).
 #[map]
-pub static IP_BLOCKLIST: LpmTrie<Ipv4LpmKey, u8> = LpmTrie::with_max_entries(1024, 0);
+pub static IP_BLOCKLIST: LpmTrie<u32, u8> = LpmTrie::with_max_entries(1024, 0);
 
 /// Index 0 = dropped, index 1 = passed.
 #[map]
@@ -95,10 +90,8 @@ fn try_sentinel_xdp_ingress(ctx: XdpContext) -> Result<u32, u32> {
     let iphdr = unsafe { ptr_at::<Ipv4Hdr>(&ctx, mem::size_of::<EthHdr>()).map_err(|_| 1u32)? };
     let src_addr = unsafe { (*iphdr).src_addr };
 
-    let key = Ipv4LpmKey {
-        prefix_len: 32,
-        addr: src_addr,
-    };
+    // /32 host lookup: prefix length 32 over the 4 source-address bytes.
+    let key = Key::new(32, src_addr);
 
     let blocked = unsafe { IP_BLOCKLIST.get(&key) }.is_some();
     if blocked {

@@ -7,9 +7,14 @@ use std::net::Ipv4Addr;
 #[cfg(target_os = "linux")]
 use tracing::{info, warn};
 
-/// XDP blocklist key — must stay ABI-sync with the BPF `Ipv4LpmKey`.
+/// XDP blocklist key — documents the BPF-side `bpf_lpm_trie_key` layout
+/// (`{ prefix_len, addr }`). aya 0.13 models the LPM key as `Key<u32>`
+/// (a prefix length plus the 4 address bytes), which has the identical
+/// on-wire layout, so the typed maps below use `Key<u32>` directly. This
+/// struct is retained as the ABI reference for the BPF side.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
+#[allow(dead_code)]
 pub struct Ipv4LpmKey {
     pub prefix_len: u32,
     pub addr: u32,
@@ -48,7 +53,7 @@ impl XdpManager {
 
     /// Insert a CIDR into the `IP_BLOCKLIST` LPM trie.
     pub fn add_blocklist_entry(&self, ebpf: &mut aya::Ebpf, cidr: &str) -> anyhow::Result<()> {
-        use aya::maps::LpmTrie;
+        use aya::maps::{lpm_trie::Key, LpmTrie};
 
         let (addr_str, prefix_str) = cidr
             .split_once('/')
@@ -59,12 +64,11 @@ impl XdpManager {
         let map = ebpf
             .map_mut("IP_BLOCKLIST")
             .ok_or_else(|| anyhow::anyhow!("IP_BLOCKLIST map missing"))?;
-        let mut trie: LpmTrie<_, Ipv4LpmKey, u8> = LpmTrie::try_from(map)?;
+        let mut trie: LpmTrie<_, u32, u8> = LpmTrie::try_from(map)?;
 
-        let key = Ipv4LpmKey {
-            prefix_len,
-            addr: u32::from(addr).to_be(),
-        };
+        // Key<u32>::new(prefix_len, addr) has the same on-wire layout as the
+        // BPF Ipv4LpmKey { prefix_len, addr }.
+        let key = Key::new(prefix_len, u32::from(addr).to_be());
         trie.insert(&key, 1, 0)?;
         info!(cidr, "added XDP blocklist entry");
         Ok(())
@@ -72,7 +76,7 @@ impl XdpManager {
 
     /// Remove a CIDR from the `IP_BLOCKLIST` LPM trie.
     pub fn remove_blocklist_entry(&self, ebpf: &mut aya::Ebpf, cidr: &str) -> anyhow::Result<()> {
-        use aya::maps::LpmTrie;
+        use aya::maps::{lpm_trie::Key, LpmTrie};
 
         let (addr_str, prefix_str) = cidr
             .split_once('/')
@@ -83,12 +87,9 @@ impl XdpManager {
         let map = ebpf
             .map_mut("IP_BLOCKLIST")
             .ok_or_else(|| anyhow::anyhow!("IP_BLOCKLIST map missing"))?;
-        let mut trie: LpmTrie<_, Ipv4LpmKey, u8> = LpmTrie::try_from(map)?;
+        let mut trie: LpmTrie<_, u32, u8> = LpmTrie::try_from(map)?;
 
-        let key = Ipv4LpmKey {
-            prefix_len,
-            addr: u32::from(addr).to_be(),
-        };
+        let key = Key::new(prefix_len, u32::from(addr).to_be());
         trie.remove(&key)?;
         info!(cidr, "removed XDP blocklist entry");
         Ok(())
@@ -103,8 +104,10 @@ impl XdpManager {
             .ok_or_else(|| anyhow::anyhow!("XDP_STATS map missing"))?;
         let stats: HashMap<_, u32, u64> = HashMap::try_from(map)?;
 
-        let dropped = stats.get(&STAT_DROPPED, 0).copied().unwrap_or(0);
-        let passed = stats.get(&STAT_PASSED, 0).copied().unwrap_or(0);
+        // aya 0.13: HashMap::get returns the value by value (Result<V>), not
+        // Result<&V>, so there is nothing to `.copied()`.
+        let dropped = stats.get(&STAT_DROPPED, 0).unwrap_or(0);
+        let passed = stats.get(&STAT_PASSED, 0).unwrap_or(0);
         Ok((dropped, passed))
     }
 

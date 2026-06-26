@@ -85,8 +85,8 @@ func (p *Proxy) HandleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var batch struct {
-		TenantID string            `json:"tenant_id"`
-		Events   []TelemetryEvent  `json:"events"`
+		TenantID string           `json:"tenant_id"`
+		Events   []TelemetryEvent `json:"events"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&batch); err != nil {
 		p.log.WithError(err).Warn("decode failed")
@@ -122,7 +122,7 @@ func (p *Proxy) HandleHTTP(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"accepted": len(scrubbed),
+		"accepted":  len(scrubbed),
 		"forwarded": p.llmURL != "",
 	})
 }
@@ -134,7 +134,7 @@ func (p *Proxy) scrub(ev TelemetryEvent) AnonymizedEvent {
 		Namespace:      ev.Namespace, // namespace patterns are not PII
 		PackageName:    anonymizePackage(ev.Language, ev.PackageName, p.hmacKey),
 		PackageVersion: ev.PackageVersion, // keep version for drift analysis
-		DstIP:          anonymizeIP(ev.DstIP),
+		DstIP:          anonymizeIP(ev.DstIP, p.hmacKey),
 		DstPort:        ev.DstPort,
 		SyscallName:    ev.SyscallName,
 		Language:       ev.Language,
@@ -175,7 +175,7 @@ func hashToken(value string, prefix string, key []byte) string {
 	return fmt.Sprintf("%s_%s", prefix, hex.EncodeToString(mac.Sum(nil))[:16])
 }
 
-func anonymizeIP(ip string) string {
+func anonymizeIP(ip string, key []byte) string {
 	if ip == "" {
 		return ""
 	}
@@ -185,6 +185,10 @@ func anonymizeIP(ip string) string {
 	}
 	if parsed.IsLoopback() {
 		return "127.0.0.0/8"
+	}
+	// AWS IMDS — check before link-local since 169.254.169.254 satisfies both.
+	if ip == "169.254.169.254" {
+		return "IMDS"
 	}
 	if parsed.IsLinkLocalUnicast() || parsed.IsLinkLocalMulticast() {
 		return "169.254.0.0/16"
@@ -204,11 +208,11 @@ func anonymizeIP(ip string) string {
 	ip4 := parsed.To4()
 	if ip4 != nil {
 		_, netw, _ := net.ParseCIDR(ip4.String() + "/24")
-		return "PUBLIC_" + hashToken(netw.String(), "net", []byte("sentinel-dev-anonymizer"))[len("net_"):]
+		return "PUBLIC_" + hashToken(netw.String(), "net", key)[len("net_"):]
 	}
 	// IPv6
 	_, netw, _ := net.ParseCIDR(parsed.String() + "/48")
-	return "PUBLIC_" + hashToken(netw.String(), "net", []byte("sentinel-dev-anonymizer"))[len("net_"):]
+	return "PUBLIC_" + hashToken(netw.String(), "net", key)[len("net_"):]
 }
 
 func anonymizePackage(ecosystem, name string, key []byte) string {
