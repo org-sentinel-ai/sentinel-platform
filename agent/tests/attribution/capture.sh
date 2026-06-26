@@ -54,6 +54,11 @@ case "${RT}" in
     ;;
   node)
     ( cd "${STAGE}" && cp "${DIR}/package.json" . && npm install --silent )
+    # Workloads live in ${DIR} but their dependencies are installed under
+    # ${STAGE}/node_modules; point NODE_PATH there so `require()` resolves them
+    # (and so the V8 perf-map records the package path under ${STAGE}, matching
+    # the source_file prefix in the *.truth.yaml files).
+    export NODE_PATH="${STAGE}/node_modules"
     for w in "${DIR}"/workload_*.js; do
       base="$(basename "${w}" .js)"
       run_under_agent node --perf-basic-prof "${w}"

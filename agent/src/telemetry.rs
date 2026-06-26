@@ -41,6 +41,13 @@ fn write_attrbench(ev: &EventBuilder) {
     let Some(path) = attrbench_sink_path() else {
         return;
     };
+    // The harness only scores *attributed* syscalls — events with no resolved
+    // language never match a ground-truth tuple. Skipping them keeps the sink to
+    // the records the scorer actually uses and bounds it against unattributed
+    // connect noise (e.g. spurious events on a mismatched-offset kernel).
+    if ev.language.is_empty() {
+        return;
+    }
     let line = attrbench_line(ev);
     match std::fs::OpenOptions::new()
         .create(true)

@@ -559,6 +559,14 @@ async fn consume_ringbuf(
 
 /// Shared event-processing core, factored out so unit tests and the
 /// non-Linux fallback can drive it with synthetic events.
+/// The agent's own PID, cached on first use. Connect events from this PID are
+/// the agent's own egress and must never be attributed (see `process_event`).
+fn agent_pid() -> u32 {
+    use std::sync::OnceLock;
+    static PID: OnceLock<u32> = OnceLock::new();
+    *PID.get_or_init(std::process::id)
+}
+
 pub async fn process_event(
     mut event: ConnectEvent,
     pipeline: &mut TelemetryPipeline,
@@ -568,6 +576,15 @@ pub async fn process_event(
     node_name: &str,
     cluster_name: &str,
 ) {
+    // Drop the agent's own egress. The agent opens TCP connections itself
+    // (Tier-1 SLM, control-plane gRPC, kubelet polls); attributing them feeds a
+    // runaway loop — each connect event triggers an SLM call, which is itself a
+    // connect, ad infinitum (observed live: 150k+ self-events in ~20s). This
+    // also keeps the agent from polluting its own telemetry.
+    if event.tgid == agent_pid() {
+        return;
+    }
+
     let octets = event.dst_ip.to_be_bytes();
     let dst_ip_str = format!("{}.{}.{}.{}", octets[0], octets[1], octets[2], octets[3]);
     let dst_port_host = u16::from_be(event.dst_port);
