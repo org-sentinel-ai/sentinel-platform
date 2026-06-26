@@ -1,0 +1,87 @@
+# Wedge-1 package→syscall attribution accuracy benchmark (SEN-45).
+#
+# Runs the real capture on a live x86_64 kernel: builds the eBPF object with
+# bpf-linker, builds the agent (with that object embedded), loads it on the
+# runner kernel, runs the per-runtime workloads under it, and scores the
+# observed attributions against ground truth with the ≥95% gate.
+#
+# Why x86_64 only: the tcp_connect BPF reads `struct sock` at offsets that are
+# stable on x86_64 6.x kernels. (arm64 — e.g. Docker on Apple Silicon — loads
+# and verifies the programs fine, but those offsets don't match, so the numbers
+# aren't meaningful there.)
+name: attribution-accuracy
+
+on:
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - "agent/**"
+      - ".github/workflows/attribution-accuracy.yml"
+  schedule:
+    - cron: "0 6 * * 1" # weekly burndown snapshot for Bet 1
+
+permissions:
+  contents: read
+
+jobs:
+  attrbench:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Kernel sanity (need Linux x86_64 + BTF)
+        run: |
+          uname -rm
+          test "$(uname -s)" = "Linux"
+          test -f /sys/kernel/btf/vmlinux && echo "BTF present"
+
+      - name: Rust toolchains (stable + nightly for the BPF target)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup toolchain install nightly --component rust-src --profile minimal
+
+      - name: Install bpf-linker + LLVM + runtime toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-dev python3-venv nodejs npm golang-go \
+            default-jdk build-essential
+          cargo install bpf-linker --locked
+          # Kotlin for the SEN-46 JVM fixture (best-effort; don't fail the run).
+          (curl -s https://get.sdkman.io | bash && \
+           source "$HOME/.sdkman/bin/sdkman-init.sh" && sdk install kotlin) || \
+           echo "kotlin install skipped"
+
+      - name: Build the eBPF object (bpf-linker)
+        working-directory: agent/agent-ebpf
+        # Write straight to <repo>/target where the agent's include_bytes!
+        # ("../../target/bpfel-unknown-none/release/agent") looks for it.
+        run: |
+          cargo +nightly build --target bpfel-unknown-none -Z build-std=core \
+            --release --target-dir "$GITHUB_WORKSPACE/target"
+          test -f "$GITHUB_WORKSPACE/target/bpfel-unknown-none/release/agent"
+
+      - name: Build the Sentinel agent (eBPF object embedded)
+        working-directory: agent
+        run: cargo build --release --bin sentinel-agent
+
+      - name: Run attribution benchmark (capture + gate)
+        working-directory: agent/tests/attribution
+        # The agent must load BPF (CAP_BPF/CAP_PERFMON/CAP_SYS_PTRACE), so run
+        # the capture as root. Gate is advisory for now (continue-on-error)
+        # while CPython/runtime-version offsets are tuned to the runner images;
+        # the uploaded report carries the per-runtime accuracy table regardless.
+        continue-on-error: true
+        env:
+          ATTRBENCH_GATE: "0.95"
+        run: |
+          sudo -E env "PATH=$PATH" \
+            ATTRBENCH_GATE="$ATTRBENCH_GATE" \
+            SENTINEL_AGENT_BIN="$GITHUB_WORKSPACE/agent/target/release/sentinel-agent" \
+            ./run.sh --ci | tee attrbench-accuracy.txt
+
+      - name: Upload accuracy report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: attrbench-accuracy
+          path: agent/tests/attribution/attrbench-accuracy.txt

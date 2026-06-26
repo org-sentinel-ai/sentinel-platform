@@ -1,8 +1,7 @@
-# Reference CI job spec for the Wedge-1 package→syscall attribution
-# benchmark (SEN-45). Kept in the harness dir, NOT in .github/workflows/,
-# so it does not run until the kernel-matrix CI infrastructure (SEN-11)
-# lands. When SEN-11 is ready, move this file to
-# .github/workflows/attribution-accuracy.yml.
+# SUPERSEDED — the live workflow is .github/workflows/attribution-accuracy.yml.
+# This file is kept only as the original reference spec. The live version adds
+# the bpf-linker eBPF build step (missing here), fixes the agent build target,
+# and runs the capture as root so the agent can load BPF.
 #
 # Requires a real Linux kernel (eBPF + CAP_BPF/CAP_PERFMON/CAP_SYS_PTRACE)
 # — GitHub's ubuntu-24.04 runner ships kernel 6.6+.
