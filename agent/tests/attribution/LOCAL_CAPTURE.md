@@ -12,14 +12,17 @@ the blockers that currently sit between "harness wired" and "real ≥95% number"
 | Scorer (`runner/`) + ground-truth fixtures (all 5 runtimes) | ✅ done, runs anywhere |
 | Attribution sink (`SENTINEL_ATTRBENCH_NDJSON` in `src/telemetry.rs`) | ✅ implemented + unit-tested |
 | Capture orchestration (`run.sh --ci` starts the agent) | ✅ wired |
-| Userspace agent compiles + lib tests | ✅ green (72/75; 3 pre-existing failures, see below) |
+| Userspace agent compiles + lib tests | ✅ green (75/75) |
 | `agent-ebpf` Rust compiles | ✅ green |
-| **`agent-ebpf` links to a loadable BPF object** | ❌ **blocked** — BPF stack-size violation, see "Blocker 1" |
+| `agent-ebpf` links to a loadable BPF object (release) | ✅ 15 KB eBPF ELF via bpf-linker |
+| Full `sentinel-agent` binary builds (eBPF embedded) | ✅ 8.9 MB release binary |
+| BPF verifier accepts the programs on a live kernel | ⚠️ unverified — needs an actual kernel load |
 | Agent emits `execve` / `openat` attributions | ❌ not implemented — only `tcp_connect` today (see "Blocker 2") |
 
-So today a local capture can produce numbers for the **network-egress**
-(`tcp_connect`) fixtures *once the agent builds*; the `execve`/`openat` fixtures
-will read 0% until those probes exist.
+The agent now builds (binary + eBPF object), so the next step to a real number
+is loading it on a live kernel and running the capture. That run measures the
+**network-egress** (`tcp_connect`) fixtures; the `execve`/`openat` fixtures will
+read 0% until those probes exist (Blocker 2).
 
 ## How the capture works
 
@@ -53,46 +56,44 @@ cd agent && cargo build --release
 cd tests/attribution && SENTINEL_AGENT_BIN=../../target/release/sentinel-agent ./run.sh --ci
 ```
 
-## Blocker 1 — `agent-ebpf` does not yet link to a loadable BPF object
+## Blocker 1 — agent build (RESOLVED)
 
-**Resolved (committed):** the agent crates no longer had a clean-toolchain
-build. The userspace crate had 25 errors (aya 0.12-vs-0.13 `Ebpf` drift, goblin
-features, a jvm borrow, ptrace `null_mut` inference, an x86_64-only `regs` read)
-— all fixed; `cargo build --lib` is green and 72/75 lib tests pass. A
-`Cargo.lock` is now committed so the dependency set can't drift unnoticed again.
-The `agent-ebpf` crate had the same aya 0.13 `LpmTrie` `Key<K>` drift — also
-fixed; its **Rust compiles**.
+The agent did not build on a clean toolchain. It now does, end to end, verified
+in a Linux container:
 
-**Still blocked:** building `agent-ebpf` to a loadable BPF object. The toolchain
-itself works — `cargo install bpf-linker` succeeds, and a nightly +
-`-Z build-std=core` build for `bpfel-unknown-none` reaches the link step. It
-fails there on a real **BPF stack-size violation**:
+- **Userspace** had 25 errors (aya 0.12-vs-0.13 `Ebpf` drift, goblin features, a
+  jvm borrow, ptrace `null_mut` inference, an x86_64-only `regs` read, and a
+  missing clap `env` feature that only surfaced on the binary). All fixed;
+  `cargo build --release --bin sentinel-agent` links and **75/75** lib tests
+  pass. A `Cargo.lock` is committed so the dependency set can't drift unnoticed
+  again.
+- **`agent-ebpf`** had the same aya 0.13 `LpmTrie` `Key<K>` drift (fixed) and a
+  real **BPF 512-byte stack overflow** in `sentinel_python_eval_frame` — the
+  CPython uprobe stacked a 256-byte filename buffer plus a ~288-byte event
+  struct. Refactored to write directly into the reserved ring-buffer entry; the
+  release BPF build now links a **15 KB eBPF ELF** via `bpf-linker`.
+- The full `sentinel-agent` release binary (8.9 MB) builds with that object
+  embedded via `include_bytes!`.
 
-```
-ERROR llvm: in function sentinel_python_eval_frame:
-  Looks like the BPF stack limit is exceeded. Please move large on-stack
-  variables into a BPF per-cpu array map.
-```
-
-BPF programs get a 512-byte stack. `sentinel_python_eval_frame` (the CPython
-uprobe) holds too much on the stack and must be refactored to use a per-cpu
-array map as scratch space. This is genuine eBPF work and ideally verified on a
-real kernel (the verifier is the final judge). Two notes:
-- There is also an LLVM-version warning (rustc nightly ships LLVM 22; the
-  apt `bpf-linker` linked LLVM 19), but `bpf-linker` falls back and runs
-  codegen, so the stack-size error — not the LLVM mismatch — is the blocker.
-- Until the BPF object builds, `lib.rs`'s `include_bytes!(... bpfel-.../agent)`
-  has no real blob, so the *runnable* agent (vs. the lib/tests) can't be
-  produced. A dummy blob lets the userspace lib + tests compile, which is how
-  the sink is verified today.
-
-Build recipe that reaches the blocker (in a Linux container):
+Reproduce (in a Linux container; toolchain is `nightly + rust-src`, `bpf-linker`,
+`llvm-dev`):
 ```bash
-rustup toolchain install nightly --component rust-src
-cargo install bpf-linker
 cd agent/agent-ebpf
 cargo +nightly build --target bpfel-unknown-none -Z build-std=core --release
+cp ../target/bpfel-unknown-none/release/agent \
+   <repo>/target/bpfel-unknown-none/release/agent   # where include_bytes! looks
+cd .. && cargo build --release --bin sentinel-agent
 ```
+
+**Caveats that remain (not build blockers):**
+- The **runtime BPF verifier on a live kernel is the final judge** — a clean
+  `bpf-linker` link clears the static stack-size check, but only an actual
+  kernel load confirms the programs verify. That's the next validation step,
+  best done in a privileged container / Lima VM (see above).
+- **Debug** BPF builds still overflow the stack (no inlining); build the eBPF
+  object in **release**. The release path is what CI and the capture use.
+- An LLVM-version warning is benign (rustc nightly ships LLVM 22; apt
+  `bpf-linker` linked LLVM 19) — `bpf-linker` falls back and links cleanly.
 
 ## Blocker 2 — only `tcp_connect` is attributed today
 
