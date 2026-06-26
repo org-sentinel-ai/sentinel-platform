@@ -281,30 +281,62 @@ fn try_python_eval_frame(ctx: ProbeContext) -> Result<(), i64> {
         0
     };
 
-    let mut filename_buf = [0u8; PY_FILENAME_MAX];
-    let mut filename_len: u32 = 0;
-    if co_filename != 0 {
-        let payload = co_filename + 0x30;
-        // Bounded user-string read — caps at PY_FILENAME_MAX.
-        if let Ok(len) =
-            unsafe { bpf_probe_read_user_str_bytes(payload as *const u8, &mut filename_buf[..]) }
-        {
-            // bpf_probe_read_user_str_bytes returns the number of bytes
-            // written (including the NUL terminator).
-            filename_len = len.len() as u32;
-        }
-    }
-
+    // Reserve the ring-buf entry FIRST, then write each field directly
+    // into its backing memory through a raw pointer.  This avoids both
+    // the ~256 B stack buffer `filename_buf` and the ~288 B struct
+    // temporary `PythonFrameEvent` that together exceed the 512 B BPF
+    // stack limit.
     if let Some(mut entry) = PYTHON_FRAMES.reserve::<PythonFrameEvent>(0) {
-        let evt = PythonFrameEvent {
-            pid,
-            tgid,
-            frame_ptr,
-            filename: filename_buf,
-            filename_len,
-            timestamp_ns: 0,
-        };
-        entry.write(evt);
+        let ptr = entry.as_mut_ptr();
+
+        // --- scalar fields (no large stack allocation) ---
+        unsafe {
+            core::ptr::addr_of_mut!((*ptr).pid).write(pid);
+            core::ptr::addr_of_mut!((*ptr).tgid).write(tgid);
+            core::ptr::addr_of_mut!((*ptr).frame_ptr).write(frame_ptr);
+            core::ptr::addr_of_mut!((*ptr).timestamp_ns).write(0u64);
+            core::ptr::addr_of_mut!((*ptr).filename_len).write(0u32);
+        }
+
+        // --- filename read directly into the reserved entry ---
+        if co_filename != 0 {
+            let payload = co_filename + 0x30;
+            unsafe {
+                // Build the destination slice directly from the raw entry
+                // pointer. Indexing `(*ptr).filename[..]` would create an
+                // implicit autoref through a raw-pointer deref (a hard error on
+                // current nightly); from_raw_parts_mut avoids that and still
+                // points at the ring-buf memory (no 256-byte stack copy). The
+                // kernel helper zero-pads beyond the NUL, fully initializing it.
+                let fname = core::slice::from_raw_parts_mut(
+                    core::ptr::addr_of_mut!((*ptr).filename) as *mut u8,
+                    PY_FILENAME_MAX,
+                );
+                match bpf_probe_read_user_str_bytes(payload as *const u8, fname) {
+                    Ok(n) => {
+                        core::ptr::addr_of_mut!((*ptr).filename_len).write(n.len() as u32);
+                    }
+                    Err(_) => {
+                        // Probe read failed — zero the filename so we
+                        // never submit uninitialised ring-buf memory.
+                        core::ptr::write_bytes(
+                            core::ptr::addr_of_mut!((*ptr).filename[0]) as *mut u8,
+                            0u8,
+                            PY_FILENAME_MAX,
+                        );
+                    }
+                }
+            }
+        } else {
+            unsafe {
+                core::ptr::write_bytes(
+                    core::ptr::addr_of_mut!((*ptr).filename[0]) as *mut u8,
+                    0u8,
+                    PY_FILENAME_MAX,
+                );
+            }
+        }
+
         entry.submit(0);
     }
     Ok(())
