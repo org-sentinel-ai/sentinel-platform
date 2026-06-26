@@ -42,7 +42,11 @@ fn write_attrbench(ev: &EventBuilder) {
         return;
     };
     let line = attrbench_line(ev);
-    match std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    match std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
         Ok(mut f) => {
             if let Err(e) = writeln!(f, "{line}") {
                 warn!(error = %e, path, "attrbench sink write failed");

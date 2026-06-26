@@ -268,15 +268,13 @@ fn try_python_eval_frame(ctx: ProbeContext) -> Result<(), i64> {
     //
     // NB: the frame lives in the *user* address space of the Python
     // process, so we use bpf_probe_read_user, not bpf_probe_read_kernel.
-    let f_code: u64 = match unsafe {
-        bpf_probe_read_user((frame_ptr as *const u8).add(0x28) as *const u64)
-    } {
-        Ok(v) => v,
-        Err(_) => 0,
-    };
+    let f_code: u64 =
+        match unsafe { bpf_probe_read_user((frame_ptr as *const u8).add(0x28) as *const u64) } {
+            Ok(v) => v,
+            Err(_) => 0,
+        };
     let co_filename: u64 = if f_code != 0 {
-        unsafe { bpf_probe_read_user((f_code as *const u8).add(0x60) as *const u64) }
-            .unwrap_or(0)
+        unsafe { bpf_probe_read_user((f_code as *const u8).add(0x60) as *const u64) }.unwrap_or(0)
     } else {
         0
     };

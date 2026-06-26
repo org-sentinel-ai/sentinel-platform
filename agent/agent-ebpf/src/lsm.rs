@@ -60,8 +60,7 @@ pub static ENFORCE_EXACT: HashMap<EnforceKey, u8> = HashMap::with_max_entries(81
 
 /// CIDR-match enforcement map.
 #[map]
-pub static ENFORCE_CIDR: LpmTrie<EnforceCidrKey, u8> =
-    LpmTrie::with_max_entries(1024, 0);
+pub static ENFORCE_CIDR: LpmTrie<EnforceCidrKey, u8> = LpmTrie::with_max_entries(1024, 0);
 
 /// Separate ringbuf so userspace can surface *blocked* events distinctly
 /// from observation-only events (`CONNECT_EVENTS`).
@@ -112,7 +111,9 @@ fn try_lsm_socket_connect(ctx: LsmContext) -> Result<i32, i64> {
     let family: u16 = unsafe {
         aya_ebpf::helpers::bpf_probe_read_kernel(address as *const u16).map_err(|_| 1i64)?
     };
-    if family != 2 /* AF_INET */ {
+    if family != 2
+    /* AF_INET */
+    {
         return Ok(0);
     }
     let dport_be: u16 = unsafe {
@@ -162,9 +163,7 @@ fn try_lsm_socket_connect(ctx: LsmContext) -> Result<i32, i64> {
 
     info!(
         &ctx,
-        "lsm/socket_connect blocked pid={} verdict={}",
-        pid,
-        verdict as u32
+        "lsm/socket_connect blocked pid={} verdict={}", pid, verdict as u32
     );
 
     if verdict == VERDICT_DENY {
@@ -208,4 +207,3 @@ fn lookup_cidr(dst_ip_host: u32, dst_port: u16) -> Option<u8> {
 // is invoked directly from the tcp_connect kprobe in main.rs.
 // Documented in PRD §2.4: "syscall block fallback via
 // `bpf_send_signal(SIGKILL)` on older kernels without CONFIG_BPF_LSM".
-
