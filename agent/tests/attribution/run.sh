@@ -45,6 +45,42 @@ if [[ "${MODE}" == "ci" ]]; then
     echo "ERROR: --ci requires a Linux kernel; got $(uname -s)" >&2
     exit 3
   fi
+
+  # -----------------------------------------------------------------------
+  # Start the agent in observe-only (shadow) mode with the attribution sink
+  # enabled. The agent appends every resolved attribution tuple to ${SINK}
+  # as NDJSON (the SENTINEL_ATTRBENCH_NDJSON tap in src/telemetry.rs);
+  # capture.sh truncates ${SINK} before each workload and copies it to
+  # <runtime>/<workload>.observed.json afterwards. SINK and the agent's
+  # SENTINEL_ATTRBENCH_NDJSON must be the same path.
+  # -----------------------------------------------------------------------
+  SINK="${ATTRBENCH_SINK:-/var/run/sentinel/attrbench.ndjson}"
+  export ATTRBENCH_SINK="${SINK}"
+  mkdir -p "$(dirname "${SINK}")"
+  : > "${SINK}"
+
+  AGENT_BIN="${SENTINEL_AGENT_BIN:-${HERE}/../../target/release/sentinel-agent}"
+  if [[ ! -x "${AGENT_BIN}" ]]; then
+    echo "ERROR: sentinel-agent not found/executable at ${AGENT_BIN}." >&2
+    echo "       Build it first: (cd agent && cargo build --release) and/or set SENTINEL_AGENT_BIN." >&2
+    exit 4
+  fi
+
+  echo "==> starting agent (shadow mode, attrbench sink=${SINK})"
+  SENTINEL_ATTRBENCH_NDJSON="${SINK}" \
+  SENTINEL_ENFORCEMENT_MODE="shadow" \
+    "${AGENT_BIN}" --node-name attrbench --cluster-name attrbench \
+    >"${HERE}/agent.log" 2>&1 &
+  AGENT_PID=$!
+  # Always stop the agent on exit, even if a capture fails.
+  trap 'kill "${AGENT_PID}" 2>/dev/null || true; wait "${AGENT_PID}" 2>/dev/null || true' EXIT
+  # Give the periodic uprobe-attach loops a beat to discover the workloads.
+  sleep "${ATTRBENCH_AGENT_WARMUP:-3}"
+  if ! kill -0 "${AGENT_PID}" 2>/dev/null; then
+    echo "ERROR: agent exited during startup; see ${HERE}/agent.log" >&2
+    exit 5
+  fi
+
   for rt in python node go jvm native; do
     echo "==> capturing ${rt} attributions under the agent..."
     "${HERE}/capture.sh" "${rt}" || echo "WARN: capture for ${rt} produced no/partial output"
