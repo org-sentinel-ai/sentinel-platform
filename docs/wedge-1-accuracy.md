@@ -54,31 +54,38 @@ partial credit per field, because the wedge claim is the *whole* tuple.
 `run.sh` has two modes (full detail in the harness
 [`README.md`](../agent/tests/attribution/README.md)):
 
-- **Local (dev host, any OS):** the agent cannot load eBPF, so only the
-  Go **scorer** runs, against any committed `*.observed.json` fixtures.
-  Runtimes with no observations report `SKIP` and do not fail the build.
-  The scoring/diff logic itself stays reviewable here and is unit-tested
+- **Local scorer (dev host):** only the Go **scorer** runs against committed
+  `*.observed.json` fixtures (the agent does not build on macOS). Runtimes with
+  no observations report `SKIP`. Scoring/diff logic is unit-tested
   (`runner/score_test.go`).
-- **CI (Ubuntu 24.04, kernel 6.6):** each synthetic workload is built and
-  run *under the agent*, the emitted attributions are captured as NDJSON,
-  and the scorer enforces the gate with `--require-observed`. This CI job
-  is gated on the kernel-matrix infrastructure (SEN-11).
+- **Local capture (privileged container / Lima VM):** the full capture *does*
+  run on a real kernel locally — the BPF programs load and verify. Recipe in
+  [`agent/tests/attribution/LOCAL_CAPTURE.md`](../agent/tests/attribution/LOCAL_CAPTURE.md).
+- **CI (live):** `.github/workflows/attribution-accuracy.yml` runs the full
+  capture on a real **x86_64** kernel on every `agent/**` PR — builds the eBPF
+  object (bpf-linker), builds the agent, loads it, runs each workload under it,
+  captures NDJSON, scores with `--require-observed`, and uploads the
+  `attrbench-accuracy` report. (Was previously gated on the never-built
+  kernel-matrix infra; it is now live.)
 
 ## Current attribution coverage vs. target
 
-The harness encodes the **full target tuple** as the north star. The
-agent's emit path does not yet populate every field, so the honest
-present-day picture is:
+The harness encodes the **full target tuple** as the north star, and the **live
+x86_64 CI run currently scores 0% on every runtime** (see Results). Reading the
+agent's emit path honestly, the gaps are structural — not just missing fields:
 
-| Tuple field / syscall | Agent emits today | Target | Tracked by |
-|---|---|---|---|
-| `ecosystem` | ✅ | ✅ | — |
-| `package_name` | ✅ | ✅ | — |
-| `source_file` | ✅ | ✅ | — |
-| `tcp_connect` attribution | ✅ | ✅ | — |
-| `package_version` | ❌ (emitted empty) | ✅ | follow-up: agent attribution emit |
-| `line` number | ❌ (hardcoded 0) | ✅ | follow-up: agent + JVMTI line capture (SEN-46) |
-| `openat` / `execve` attribution | ❌ (only `tcp_connect`) | ✅ | follow-up: agent multi-syscall attribution |
+| Gap | State | Why it zeroes rows |
+|---|---|---|
+| userspace stack capture | **spine landed** (`bpf_get_stackid` + `STACK_TRACE` map; userspace frame-walk wired) | `user_ip` was hardcoded 0, so node/go/jvm/native never entered a resolver |
+| Python resolver | stub (`read_co_filename` → `Unsupported`); `PYTHON_FRAMES` ringbuf unconsumed | python never resolves a frame |
+| `package_version` | never set by any resolver arm | the exact-match scorer zeroes every non-native row |
+| `line` number | hardcoded 0 (CPython line decode unimplemented) | python / jvm rows miss |
+| `openat` / `execve` | only `tcp_connect` is hooked | the second fixtures of python/native (openat) and node/go (execve) are unmatchable |
+| offsets | struct-sock + CPython 3.11 **literals**, no CO-RE/BTF | breaks on arm64 and non-3.11 Python |
+
+The sequenced plan to take each runtime from 0% → ≥95% (spine → native → python →
+node → go → jvm, then CO-RE/BTF portability + SLM throughput) is the active
+engineering track; the spine is implemented and verified loading on a live kernel.
 
 **Reading this honestly:** the *static* "package → capability" half of
 the wedge is strong (Go AST classification + Kotlin synthetic-frame
@@ -91,13 +98,17 @@ delta between "today" and the full tuple **is** the Q4 burndown for Bet 1.
 
 ## Results
 
-Populated by CI as an artifact (`attrbench-accuracy.txt`) and summarised
-here once the kernel-matrix CI (SEN-11) is live.
+First live x86_64 capture (2026-06, `attribution-accuracy.yml`,
+`attrbench-accuracy` artifact) — the **honest baseline**:
 
 | Runtime | Matched | Expected | Accuracy | Status |
 |---|---|---|---|---|
-| python | — | — | — | pending CI |
-| node | — | — | — | pending CI |
-| go | — | — | — | pending CI |
-| jvm | — | — | — | pending CI |
-| native | — | — | — | pending CI |
+| python | 0 | 2 | 0.00% | FAIL |
+| node | 0 | 3 | 0.00% | FAIL |
+| go | 0 | 2 | 0.00% | FAIL |
+| jvm | 0 | 2 | 0.00% | FAIL |
+| native | 0 | 2 | 0.00% | FAIL |
+
+**0% across all five.** The capture pipeline, BPF load, and scorer all work; the
+agent's emit path is the gap (see "coverage vs. target" above). This number is
+the scoreboard for the engineering track — each phase should turn one row green.

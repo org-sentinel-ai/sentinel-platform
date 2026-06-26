@@ -1,10 +1,16 @@
 # Sentinel Agent — Testing Strategy
 
 This document records what is covered by unit tests in this directory
-and what is **explicitly deferred** to real-kernel testing.  It exists
-because eBPF / kernel features cannot be exercised on a macOS dev host
-or in a CI runner that lacks `CONFIG_BPF_LSM`; the only way to validate
-them is on a target kernel.
+and what requires a **real kernel**.  Note the agent (incl. unit tests) does
+**not** build on macOS at all — `aya` is Linux-only — so even the unit suite
+runs in a Linux container/CI, not on a dev Mac.
+
+Two ways to exercise the kernel paths now exist (neither needs the bespoke
+kernel-matrix infra):
+- **Local:** a privileged container or Lima VM — the BPF programs load and
+  verify. See [`tests/attribution/LOCAL_CAPTURE.md`](tests/attribution/LOCAL_CAPTURE.md).
+- **CI:** `.github/workflows/attribution-accuracy.yml` builds + loads the agent
+  on a real x86_64 runner on every `agent/**` PR.
 
 ---
 
@@ -25,10 +31,10 @@ them is on a target kernel.
 The full suite runs with:
 
 ```bash
-cargo test -p agent
+cd agent && cargo test --lib    # in a Linux container — does NOT build on macOS
 ```
 
-No root, no kernel features, no Linux required.
+No root and no kernel features needed — but Linux is required (aya is Linux-only).
 
 ---
 
@@ -45,9 +51,14 @@ kernel features.  Each item lists the **minimum kernel version** and
 - **Coverage**: `Ebpf::load(...)` succeeds; verifier accepts each
   program.  Verifier rejection rewinds to the responsible probe and
   blocks the agent from starting.
-- **How to run**: build with `cargo xtask build-ebpf` then
-  `sudo cargo run -- --node-name test`; check journalctl for `verifier
-  rejected ...`.
+- **Status: VALIDATED.** The programs (kprobe, CPython uprobe, and the
+  `bpf_get_stackid` stack capture) load and the verifier accepts them on a live
+  6.12 kernel — confirmed in a privileged container.
+- **How to run**: build the eBPF object with
+  `cd agent/agent-ebpf && cargo +nightly build --target bpfel-unknown-none -Z build-std=core --release`
+  (needs `bpf-linker`), build the agent, then run it privileged. Full recipe in
+  [`tests/attribution/LOCAL_CAPTURE.md`](tests/attribution/LOCAL_CAPTURE.md).
+  There is no `cargo xtask`.
 
 ### 2. `lsm/socket_connect` attach
 
@@ -159,8 +170,10 @@ kernel features.  Each item lists the **minimum kernel version** and
 - **Why we cannot unit-test**: `ptrace` and `process_vm_readv` require a
   live, ptrace-able process.  The mock tests in `tests/native_test.rs`
   validate ELF parsing but cannot exercise the actual memory reads.
-- **macOS note**: `resolve_frame` and `has_frame_pointers` compile as stubs
-  that return `None` / `false` on non-Linux hosts.
+- **Portability note**: `resolve_frame` and `has_frame_pointers` are
+  `#[cfg(target_os = "linux")]`-gated, and the frame-pointer walk is
+  x86_64-only — but the agent does not build on macOS at all (aya is
+  Linux-only), so this is academic; build/test on Linux.
 
 ### 11. XDP ingress filtering (`sentinel_xdp_ingress`)
 
@@ -171,7 +184,9 @@ kernel features.  Each item lists the **minimum kernel version** and
   at the NIC driver layer before reaching the network stack.
   `XDP_STATS` map tracks dropped vs passed counters.
 - **How to run**:
-  1. Build: `cargo xtask build-ebpf && cargo build --release`
+  1. Build (Linux): the eBPF object (`cd agent/agent-ebpf && cargo +nightly
+     build --target bpfel-unknown-none -Z build-std=core --release`, needs
+     `bpf-linker`) then `cargo build --release` — there is no `cargo xtask`.
   2. Start agent with `--enable-xdp --xdp-interface eth0` (or the
      relevant host interface).
   3. Add a blocklist entry via the agent API or by manually writing
@@ -185,10 +200,10 @@ kernel features.  Each item lists the **minimum kernel version** and
 - **Why we cannot unit-test**: `Xdp::attach()` calls the `bpf()`
   syscall with `BPF_PROG_LOAD` + `BPF_LINK_CREATE`; both require a
   live kernel with a compatible NIC driver.
-- **macOS note**: the `XdpManager` compiles as a no-op stub on macOS.
-  The eBPF program itself is compiled into the same `agent` binary
-  that the kprobe/LSM programs share, so `cargo build` on macOS
-  succeeds without change.
+- **Portability note**: `XdpManager` is `#[cfg(target_os = "linux")]`-gated and
+  XDP is opt-in (`enable_xdp` defaults false). The eBPF program ships in the same
+  `agent` BPF object as the kprobe/LSM programs. (The agent does not build on
+  macOS regardless — aya is Linux-only.)
 
 ---
 
