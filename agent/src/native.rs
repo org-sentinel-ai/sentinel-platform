@@ -745,6 +745,15 @@ mod tests {
 
         let mut data_offset = size_of::<Ehdr64>() as u64;
 
+        // Final section index of `.strtab` (index 0 is the NULL section, so
+        // each requested section sits at position+1). `.symtab` must point its
+        // sh_link at this and declare sh_entsize, or parsers can't iterate it.
+        let strtab_idx = section_names
+            .iter()
+            .position(|n| *n == ".strtab")
+            .map(|p| (p + 1) as u32)
+            .unwrap_or(0);
+
         // Create section headers for the requested names with empty data,
         // unless overridden by extra_sections.
         for name in section_names {
@@ -774,10 +783,12 @@ mod tests {
                 sh_addr: 0,
                 sh_offset: data_offset,
                 sh_size: data.len() as u64,
-                sh_link: 0,
+                // .symtab links to its string table and declares the Elf64_Sym
+                // entry size so parsers can walk the symbol entries.
+                sh_link: if *name == ".symtab" { strtab_idx } else { 0 },
                 sh_info: 0,
                 sh_addralign: 1,
-                sh_entsize: 0,
+                sh_entsize: if *name == ".symtab" { 24 } else { 0 },
             });
             data_offset += aligned_size;
         }

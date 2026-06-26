@@ -71,7 +71,12 @@ pub fn is_go_binary(path: &Path) -> bool {
         None => return false,
     };
 
-    if name == "go" || name.starts_with("go-") || name.ends_with("-go") || name.contains(".go.") {
+    if name == "go"
+        || name.starts_with("go-")
+        || name.ends_with("-go")
+        || name.contains("-go-")
+        || name.contains(".go.")
+    {
         return true;
     }
 
