@@ -40,10 +40,16 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup toolchain install nightly --component rust-src --profile minimal
 
+      # The Go scorer and the Go workload need go 1.23 (apt's golang-go is older
+      # and the auto-toolchain download fails on the runner).
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
       - name: Install bpf-linker + LLVM + runtime toolchains
         run: |
           sudo apt-get update
-          sudo apt-get install -y llvm-dev python3-venv nodejs npm golang-go \
+          sudo apt-get install -y llvm-dev python3-venv nodejs npm \
             default-jdk build-essential
           cargo install bpf-linker --locked
           # Kotlin for the SEN-46 JVM fixture (best-effort; don't fail the run).
