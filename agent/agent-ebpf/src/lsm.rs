@@ -22,7 +22,7 @@
 use aya_ebpf::{
     helpers::bpf_get_current_pid_tgid,
     macros::{lsm, map},
-    maps::{HashMap, LpmTrie, RingBuf},
+    maps::{lpm_trie::Key, HashMap, LpmTrie, RingBuf},
     programs::LsmContext,
 };
 use aya_log_ebpf::info;
@@ -197,7 +197,11 @@ fn lookup_cidr(dst_ip_host: u32, dst_port: u16) -> Option<u8> {
         dst_port,
         _pad: 0,
     };
-    unsafe { ENFORCE_CIDR.get(&key).copied() }
+    // aya 0.13's LpmTrie::get takes &Key<K>; prefix_len 48 = 32 (IPv4) + 16
+    // (port) as documented above. The userspace sync (policy_map::sync_to_bpf)
+    // is still a stub, so this key shape is the canonical one to match when it
+    // is implemented.
+    unsafe { ENFORCE_CIDR.get(&Key::new(48, key)).copied() }
 }
 
 // The kprobe-fallback enforcement helper (bpf_send_signal(SIGKILL))
