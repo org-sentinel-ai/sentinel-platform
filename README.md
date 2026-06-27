@@ -36,7 +36,7 @@ Sentinel closes the loop:
     ∧ Tier-1 score)    post-mortem        in the lockfile)
 ```
 
-That join — package→syscall attribution across **5 language runtimes** (Python, Node/V8, Go, JVM+Kotlin, Native) at a measured ≥95% accuracy gate — is the asset every expansion vector in [VISION.md](VISION.md) reuses.
+That join — package→syscall attribution across **5 language runtimes** (Python, Node/V8, Go, JVM+Kotlin, Native), held to a **≥95% accuracy gate that now runs live in CI** — is the asset every expansion vector in [VISION.md](VISION.md) reuses. Honest status: the gate's first real x86_64 run measured **0%** (the BPF load + capture + scoring all work; the agent's attribution emit path is being built out). The sequenced plan to reach ≥95% is in [docs/wedge-1-accuracy.md](docs/wedge-1-accuracy.md).
 
 ---
 
@@ -203,7 +203,7 @@ Required environment variables for full functionality:
 
 The full platform — agent, control plane, dashboard, AST engine, forensics, SLM service, SaaS scaffold, and the `sentinel scan` CLI / GitHub Action — is implemented and wired end-to-end. Highlights:
 
-- **5-language package→syscall attribution** (Python/Node/Go/JVM+Kotlin/Native) with a `≥95%` accuracy harness in `agent/tests/attribution/`.
+- **5-language package→syscall attribution** (Python/Node/Go/JVM+Kotlin/Native) measured by a `≥95%` accuracy harness in `agent/tests/attribution/`, now running live in CI. The BPF programs load and verify on a real kernel; the attribution emit path is in active development (current measured accuracy: **0%** — see [docs/wedge-1-accuracy.md](docs/wedge-1-accuracy.md) for the baseline and plan).
 - **Polyglot capability classification** across all five ecosystems (pypi/npm/gomod/maven/cargo); Go is classified structurally via the stdlib `go/parser` AST.
 - **Capability drift, structural-hash divergence (xz-class), typosquat, OSV/GHSA sweep, Sigstore attestation** — all exposed via REST and the offline CLI.
 - **Claude Sonnet 4.6 forensics** behind a fail-closed anonymizer, with Gemini cross-check on critical severity and a tamper-evident audit log.
@@ -214,6 +214,7 @@ The full platform — agent, control plane, dashboard, AST engine, forensics, SL
 A few capabilities are logic-complete but require operator confirmation on hardware the sandbox can't provide:
 
 - **eBPF on real Linux kernels.** See [agent/TESTING.md](agent/TESTING.md). The kernel matrix CI (`.github/workflows/kernel-matrix.yml`) covers 5.10 / 5.15 / 6.1 / 6.6. The BPF-LSM kill path (gate 3) is validatable only on a real kernel.
+- **Package→syscall attribution accuracy.** The agent builds and its BPF programs load + verify on a real kernel (validated), but end-to-end attribution currently measures **0%** against the ≥95% gate — the emit path (stack capture, per-runtime resolvers, `package_version`, multi-syscall) is under construction. Live gate: [`.github/workflows/attribution-accuracy.yml`](.github/workflows/attribution-accuracy.yml); baseline + plan: [docs/wedge-1-accuracy.md](docs/wedge-1-accuracy.md).
 - **Live Anthropic / Gemini APIs.** Without keys, forensics returns deterministic templates; the pipeline still flows.
 - **GitHub App.** Register per [safe-pin-bot/README.md](safe-pin-bot/README.md).
 - **Stripe.** Set `STRIPE_SECRET_KEY` for live billing; otherwise the UI shows plan cards with stubbed subscriptions.

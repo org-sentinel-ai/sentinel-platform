@@ -23,7 +23,7 @@ That join is our atom. It is built from five reusable primitives, all shipping t
 
 | Primitive | What it produces | Where it lives |
 |---|---|---|
-| **Polyglot eBPF attribution** | syscall → package@version, across Python/Node/Go/JVM+Kotlin/Native, ≥95% accuracy | `agent/src/{python,nodejs,golang,jvm,native}.rs`, `agent/agent-ebpf/` |
+| **Polyglot eBPF attribution** | syscall → package@version, across Python/Node/Go/JVM+Kotlin/Native — ≥95% accuracy is the **target** (live CI gate; measured baseline today **0%**, emit path under construction — see `docs/wedge-1-accuracy.md`) | `agent/src/{python,nodejs,golang,jvm,native}.rs`, `agent/agent-ebpf/` |
 | **AST capability engine** | package source → capability set (NETWORK_EGRESS, FILE_WRITE, PROCESS_SPAWN, CRYPTO_PRIMITIVE, ENV_READ, DYNAMIC_EVAL) across 5 ecosystems | `ast-engine/internal/capabilities/`, `ast-engine/internal/sir/` |
 | **Privacy boundary** | deterministic scrub-before-LLM (IPs→CIDR, names→HMAC, pods→UUID) | `forensics/app/anonymizer.py`, `saas-control-plane/internal/anonymizer/` |
 | **Forensics + reasoning** | anonymized event → Claude/Gemini post-mortem → Safe-Pin patch | `forensics/app/llm.py`, `safe-pin-bot/` |

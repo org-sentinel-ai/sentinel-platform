@@ -79,10 +79,11 @@ make helm-install         # install the chart into the kind cluster
 ### Per-component (when iterating quickly)
 
 ```bash
-# Rust agent
-cd agent && cargo build --release
-cd agent && cargo test                              # all unit tests
-cd agent && cargo test --test cgroup_test           # single integration test file
+# Rust agent — does NOT build on macOS (aya 0.13 references Linux-only syscalls).
+# Build/test in a Linux container or CI. The eBPF object must be built first
+# (nightly + bpf-linker); full recipe in agent/tests/attribution/LOCAL_CAPTURE.md.
+cd agent && cargo build --release --bin sentinel-agent   # Linux only; needs the eBPF object
+cd agent && cargo test --lib                             # Linux only
 
 # Go control-plane
 go test ./control-plane/...                                # all
@@ -123,7 +124,7 @@ cd slm-service && pytest
 
 - Docker + Docker Compose
 - Go 1.23+
-- Rust 1.80+ (eBPF builds need `aya` toolchain; macOS can compile but cannot load BPF — verifier testing must happen on Linux via the kernel matrix CI)
+- Rust 1.80+. **The agent does NOT build on macOS** — `aya` 0.13 references Linux-only syscalls, so build and test it on Linux (a container or CI). The eBPF object additionally needs a nightly toolchain + `bpf-linker`. `agent/Cargo.lock` is committed to pin the aya/eBPF stack (its absence is what previously let the deps drift and broke the build). See [agent/tests/attribution/LOCAL_CAPTURE.md](agent/tests/attribution/LOCAL_CAPTURE.md).
 - Node.js 22+ and `pnpm`
 - Python 3.11+
 - `protoc` 25+ with `protoc-gen-go` and `protoc-gen-go-grpc`
@@ -150,9 +151,9 @@ cd slm-service && pytest
 
 - All probes are loaded by a Rust userspace agent (`agent/src/lib.rs`) via `aya-rs`. The kernel-side BPF programs live in `agent/agent-ebpf/src/`.
 - **Enforcement is gated three ways:** static AST capability AND runtime context match AND Tier-1 score above threshold. Pure ML inference never gates a block. Don't introduce a code path that bypasses these gates.
-- **LSM availability is runtime-detected.** When BPF LSM is unavailable, the agent falls back to `bpf_send_signal(SIGKILL)` via kprobe. The agent must compile and run on macOS (observation-only mode) — never make LSM a build-time requirement.
+- **LSM availability is runtime-detected.** When BPF LSM is unavailable, the agent falls back to `bpf_send_signal(SIGKILL)` via kprobe. Never make LSM (or any kernel feature) a *build-time* requirement — it is detected at load time. (Note: the agent does not build on macOS at all — see "Required dev environment".)
 - **5-language attribution:** Python (`python.rs`), Node.js (`nodejs.rs`), Go (`golang.rs`), JVM (`jvm.rs` + JVMTI agent), Native (`native.rs`). Each has its own discovery + resolution pipeline. The JVM resolver also handles **Kotlin** synthetic frames — `resolve_kotlin_frame` skips `kotlin.jvm.internal.*` helpers and strips `$`-suffixes (lambdas, `invokeSuspend` continuations) back to the declaring package, instead of mis-blaming `Intrinsics`.
-- **Attribution accuracy is measured, not assumed.** `tests/attribution/` is a per-runtime corpus + Go scorer enforcing a ≥95% gate; methodology, the gate, and the <90% falsifier live in `docs/wedge-1-accuracy.md`. The full capture runs on a real kernel in CI (gated on the kernel matrix); the scorer itself runs anywhere.
+- **Attribution accuracy is measured, not assumed — and the live measurement currently reads 0%.** `tests/attribution/` is a per-runtime corpus + Go scorer enforcing a ≥95% gate. The capture now runs live on a real x86_64 kernel via `.github/workflows/attribution-accuracy.yml` (the scorer itself runs anywhere). The first real run scored **0% across all five runtimes** — the agent's emit path is structurally incomplete (no `user_ip`/stack capture, the Python resolver is a stub, no `package_version`, only `tcp_connect`). Methodology, the honest baseline, and the sequenced plan to reach ≥95% live in `docs/wedge-1-accuracy.md`. Do not describe ≥95% as achieved.
 - **XDP is opt-in.** `enable_xdp` defaults to `false`. When enabled, the agent loads an XDP program for NIC-level IP blocklist enforcement.
 - **Tier-1 SLM is advisory only.** The SLM client (`slm.rs`) calls the in-cluster SLM service for a score. If score > 0.9 AND a deterministic policy already says DENY, the enforcement action is escalated. Pure ML never gates a block alone.
 - Pod context resolution: `agent/src/pod_context.rs` parses `/proc/<pid>/cgroup` for containerd / cri-o / cgroup-v1 layouts. Cache TTL is 60s with invalidation on `task_exit` tracepoint.

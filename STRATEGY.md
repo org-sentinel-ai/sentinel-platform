@@ -138,7 +138,7 @@ Instrumentation for the first four is a Q3 2026 deliverable (Linear: SEN-instrum
 
 ## 10. The three bets — falsify in this order
 
-1. **The polyglot package-to-syscall link is real defensible tech, not marketing.** Falsified by: attribution accuracy <90% on the corpus after Q4 2026.
+1. **The polyglot package-to-syscall link is real defensible tech, not marketing.** Falsified by: attribution accuracy <90% on the corpus after Q4 2026. *(Current state: the accuracy harness is live in CI on a real x86_64 kernel; the agent builds and its BPF programs load + verify, but the first measured baseline is **0%** — closing that to ≥95% is the Bet-1 engineering track. See [docs/wedge-1-accuracy.md](docs/wedge-1-accuracy.md).)*
 2. **The privacy boundary closes deals, not just procurement forms.** Falsified by: <20% of paid ACV in Q1 2027 cites it.
 3. **Open core + bottom-up dev adoption + closed forensics + per-node enterprise is the right packaging.** Falsified by: <500 GitHub stars on the OSS CLI by end of Q3 2026, or <5 paid Cluster-tier conversions by end of Q1 2027.
 
