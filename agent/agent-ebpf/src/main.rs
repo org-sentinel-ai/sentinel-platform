@@ -54,11 +54,18 @@ pub struct ConnectEvent {
     /// to find the first application-package frame — the top frame is libc /
     /// the language runtime, not the package that triggered the syscall.
     pub stack_id: i64,
+    /// Which syscall produced this event: 0 = tcp_connect, 1 = openat,
+    /// 2 = execve. Userspace maps this to the `syscall_name` field.
+    pub syscall_kind: u8,
     /// Whether enforcement actually fired for this event:
     ///   0 = none, 1 = SIGKILL fallback, 2 = LSM -EPERM (observed via audit ringbuf)
     pub enforcement_action: u8,
-    pub _pad: [u8; 7],
+    pub _pad: [u8; 6],
 }
+
+pub const SYSCALL_TCP_CONNECT: u8 = 0;
+pub const SYSCALL_OPENAT: u8 = 1;
+pub const SYSCALL_EXECVE: u8 = 2;
 
 /// PythonFrameEvent emitted by the `_PyEval_EvalFrameDefault` uprobe.
 /// We capture the raw `PyFrameObject *` (so userspace can decode the
@@ -213,8 +220,9 @@ fn try_sentinel_tcp_connect(ctx: ProbeContext) -> Result<u32, u32> {
             timestamp_ns: 0,
             user_ip: 0, // superseded by stack_id; kept for ABI/back-compat
             stack_id,
+            syscall_kind: SYSCALL_TCP_CONNECT,
             enforcement_action: action,
-            _pad: [0; 7],
+            _pad: [0; 6],
         };
         entry.write(event);
         entry.submit(0);
@@ -233,6 +241,50 @@ fn try_sentinel_tcp_connect(ctx: ProbeContext) -> Result<u32, u32> {
         action as u32,
     );
 
+    Ok(0)
+}
+
+// =====================================================================
+// kprobe on do_sys_openat2 — file-open observation (FILE_WRITE lane).
+// Captures the userspace stack so the same frame-walk attributes the
+// open to the application package. A kprobe (not a tracepoint) so it
+// attaches without a mounted tracefs.
+// =====================================================================
+
+#[kprobe]
+pub fn sentinel_openat(ctx: ProbeContext) -> u32 {
+    match try_sentinel_openat(ctx) {
+        Ok(ret) => ret,
+        Err(_) => 1,
+    }
+}
+
+#[inline(always)]
+fn try_sentinel_openat(ctx: ProbeContext) -> Result<u32, u32> {
+    let pid_tgid = bpf_get_current_pid_tgid();
+    let pid = (pid_tgid & 0xFFFFFFFF) as u32;
+    let tgid = (pid_tgid >> 32) as u32;
+
+    const BPF_F_USER_STACK: u64 = 256;
+    let stack_id = unsafe { STACK_TRACES.get_stackid(&ctx, BPF_F_USER_STACK) }.unwrap_or(-1);
+
+    if let Some(mut entry) = CONNECT_EVENTS.reserve::<ConnectEvent>(0) {
+        let event = ConnectEvent {
+            pid,
+            tgid,
+            dst_ip: 0,
+            dst_port: 0,
+            family: 0,
+            timestamp_ns: 0,
+            user_ip: 0,
+            stack_id,
+            syscall_kind: SYSCALL_OPENAT,
+            enforcement_action: 0,
+            _pad: [0; 6],
+        };
+        entry.write(event);
+        entry.submit(0);
+    }
     Ok(0)
 }
 

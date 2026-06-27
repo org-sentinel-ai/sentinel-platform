@@ -20,8 +20,25 @@ pub struct ConnectEvent {
     pub timestamp_ns: u64,
     pub user_ip: u64,
     pub stack_id: i64,
+    pub syscall_kind: u8,
     pub enforcement_action: u8,
-    pub _pad: [u8; 7],
+    pub _pad: [u8; 6],
+}
+
+/// Syscall discriminants mirrored from `agent_ebpf` (`SYSCALL_*`).
+pub const SYSCALL_TCP_CONNECT: u8 = 0;
+pub const SYSCALL_OPENAT: u8 = 1;
+pub const SYSCALL_EXECVE: u8 = 2;
+
+impl ConnectEvent {
+    /// The `syscall_name` field value for this event's `syscall_kind`.
+    pub fn syscall_name(&self) -> &'static str {
+        match self.syscall_kind {
+            SYSCALL_OPENAT => "openat",
+            SYSCALL_EXECVE => "execve",
+            _ => "tcp_connect",
+        }
+    }
 }
 
 /// Mirror of `agent_ebpf::lsm::AuditEvent`.

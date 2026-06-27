@@ -40,5 +40,9 @@ int main(void) {
     /* connect() issued directly from main(); attributed to this ELF. */
     (void)connect(fd, (struct sockaddr *)&addr, sizeof(addr));
     close(fd);
+    /* Linger so the agent's async stack resolver can still read
+     * /proc/<pid>/maps + the on-disk ELF. A real service is long-lived;
+     * the instant exit is a benchmark artifact, not the syscall under test. */
+    sleep(2);
     return 0;
 }

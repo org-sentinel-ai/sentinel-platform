@@ -236,6 +236,24 @@ pub fn resolve_frame(tgid: u32, user_ip: u64) -> Option<NativeFrameInfo> {
     }
 }
 
+/// Resolve a SPECIFIC captured stack IP to its ELF symbol + build-id, via
+/// `/proc/<tgid>/maps` + the on-disk binary — no live ptrace walk. This is the
+/// entry point for the BPF stack-walk attribution path (`process_event` passes
+/// each frame IP from `bpf_get_stackid`). `resolve_frame` above is the legacy
+/// live-unwind path and must NOT be used per-frame (it ignores `ip`).
+#[cfg(target_os = "linux")]
+pub fn resolve_ip(tgid: u32, ip: u64) -> Option<NativeFrameInfo> {
+    if ip == 0 {
+        return None;
+    }
+    resolve_symbol_table(tgid, ip)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn resolve_ip(_tgid: u32, _ip: u64) -> Option<NativeFrameInfo> {
+    None
+}
+
 #[cfg(target_os = "linux")]
 fn resolve_frame_pointer(tgid: u32, _user_ip: u64) -> Option<NativeFrameInfo> {
     let pid = tgid as i32;

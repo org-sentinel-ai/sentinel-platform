@@ -287,6 +287,18 @@ async fn load_and_attach(
     kp.attach("tcp_connect", 0)?;
     info!("attached kprobe: tcp_connect");
 
+    // --- openat kprobe (file-open observation; best-effort) -----------
+    if let Some(prog) = ebpf.program_mut("sentinel_openat") {
+        let op: &mut KProbe = prog.try_into()?;
+        op.load()?;
+        // do_sys_openat2 backs open(2)/openat(2)/openat2(2) on modern kernels.
+        if let Err(e) = op.attach("do_sys_openat2", 0) {
+            warn!(error = %e, "failed to attach openat kprobe (do_sys_openat2)");
+        } else {
+            info!("attached kprobe: do_sys_openat2 (openat)");
+        }
+    }
+
     // --- task_exit tracepoint (mandatory) -----------------------------
     if let Some(prog) = ebpf.program_mut("sentinel_task_exit") {
         let tp: &mut TracePoint = prog.try_into()?;
@@ -548,6 +560,14 @@ async fn consume_ringbuf(
             } else {
                 Vec::new()
             };
+            debug!(
+                pid = evt.pid,
+                tgid = evt.tgid,
+                syscall_kind = evt.syscall_kind,
+                stack_id = evt.stack_id,
+                frames = stack_ips.len(),
+                "ringbuf event"
+            );
             process_event(
                 evt,
                 &stack_ips,
@@ -654,7 +674,7 @@ pub async fn process_event(
         .timestamp(chrono::Utc::now())
         .pid(event.pid as i64)
         .tid(event.tgid as i64)
-        .syscall_name("tcp_connect")
+        .syscall_name(event.syscall_name())
         .dst_ip(dst_ip_str.clone())
         .dst_port(dst_port_host as i32)
         .protocol("tcp")
@@ -720,7 +740,7 @@ pub async fn process_event(
                     break 'walk;
                 }
             }
-            if let Some(frame) = native::resolve_frame(event.tgid, ip) {
+            if let Some(frame) = native::resolve_ip(event.tgid, ip) {
                 if !frame.build_id.is_empty() && !is_system_library(&frame.binary_path) {
                     builder = builder
                         .language("native")
