@@ -298,6 +298,20 @@ fn resolve_from_elf(_pid: u32, _ip: u64) -> Option<FrameInfo> {
 
             let data = std::fs::read(&binary_path).ok()?;
             let elf = goblin::elf::Elf::parse(&data).ok()?;
+
+            // Only attribute a frame if its binary is actually a Go binary
+            // (has the `.go.buildinfo` section). Without this gate, an IP inside
+            // libpython / libc / any ELF with a symbol table resolves to some
+            // symbol and gets mis-attributed to "go" (observed: 105 libpython
+            // frames blamed on go).
+            let is_go_binary = elf
+                .section_headers
+                .iter()
+                .any(|sh| elf.shdr_strtab.get_at(sh.sh_name) == Some(".go.buildinfo"));
+            if !is_go_binary {
+                return None;
+            }
+
             let offset = _ip - start;
 
             let mut best: Option<(String, u64)> = None;

@@ -74,10 +74,17 @@ case "${RT}" in
     done
     ;;
   jvm)
-    # Java workload; the Kotlin fixture is built by SEN-46's job.
+    # Stage CI-downloaded jars + built JVMTI .so into the benchmark dir.
+    # The CI workflow places them in jvm/.deps/ ahead of time.
+    DEPS="${HERE}/jvm/.deps"
+    cp "${DEPS}/okhttp-4.12.0.jar" \
+       "${DEPS}/okio-jvm-3.6.0.jar" \
+       "${DEPS}/kotlin-stdlib-1.9.10.jar" \
+       "${DEPS}/libjvmti_symbols.so" \
+       "${STAGE}/"
     javac -cp "${STAGE}/okhttp-4.12.0.jar" -d "${STAGE}" "${DIR}/Workload.java"
     run_under_agent java -agentpath:"${STAGE}/libjvmti_symbols.so" \
-      -cp "${STAGE}/okhttp-4.12.0.jar:${STAGE}" Workload
+      -cp "${STAGE}/okhttp-4.12.0.jar:${STAGE}/okio-jvm-3.6.0.jar:${STAGE}/kotlin-stdlib-1.9.10.jar:${STAGE}" Workload
     cp "${SINK}" "${DIR}/workload_connect.observed.json"
     ;;
   native)

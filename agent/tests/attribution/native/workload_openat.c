@@ -29,5 +29,8 @@ int main(void) {
         close(fd);
         unlink(path);
     }
+    /* Linger so the agent's async stack resolver can still read
+     * /proc/<pid>/maps + the on-disk ELF (benchmark observability). */
+    sleep(2);
     return 0;
 }

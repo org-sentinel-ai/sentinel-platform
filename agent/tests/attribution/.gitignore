@@ -12,3 +12,4 @@
 /native/workload_openat
 /node/node_modules/
 /jvm/*.class
+/jvm/.deps/

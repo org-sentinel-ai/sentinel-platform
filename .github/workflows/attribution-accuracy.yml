@@ -46,6 +46,13 @@ jobs:
         with:
           go-version: "1.23"
 
+      # Pin CPython to 3.11: the BPF frame offsets and the python truth fixtures'
+      # source_file paths (.../python3.11/site-packages/...) are 3.11-specific.
+      # setup-python makes `python3` resolve to 3.11 so the capture venv is 3.11.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
       - name: Install bpf-linker + LLVM + runtime toolchains
         run: |
           sudo apt-get update
@@ -70,24 +77,58 @@ jobs:
         working-directory: agent
         run: cargo build --release --bin sentinel-agent
 
+      - name: Stage JVM deps (okhttp 4.12.0 + okio 3.6.0 + kotlin-stdlib 1.9.10 + JVMTI .so)
+        # Non-fatal: a JVM-prep failure must NEVER abort the capture and hide the
+        # other runtimes' rows. If this fails, jvm simply doesn't capture (0%),
+        # which the hard gate reports honestly.
+        continue-on-error: true
+        run: |
+          DEPS=agent/tests/attribution/jvm/.deps
+          mkdir -p "$DEPS"
+          curl -sL -o "$DEPS/okhttp-4.12.0.jar" \
+            https://repo1.maven.org/maven2/com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar
+          curl -sL -o "$DEPS/okio-jvm-3.6.0.jar" \
+            https://repo1.maven.org/maven2/com/squareup/okio/okio-jvm/3.6.0/okio-jvm-3.6.0.jar
+          curl -sL -o "$DEPS/kotlin-stdlib-1.9.10.jar" \
+            https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.10/kotlin-stdlib-1.9.10.jar
+          # Build the JVMTI symbol agent from source (needs JDK headers).
+          JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(which javac)")")")"
+          make -C agent/jvmti-agent JAVA_HOME="$JAVA_HOME"
+          cp agent/jvmti-agent/libjvmti_symbols.so "$DEPS/"
+
       - name: Run attribution benchmark (capture + gate)
         working-directory: agent/tests/attribution
         # The agent must load BPF (CAP_BPF/CAP_PERFMON/CAP_SYS_PTRACE), so run
-        # the capture as root. Gate is advisory for now (continue-on-error)
-        # while CPython/runtime-version offsets are tuned to the runner images;
-        # the uploaded report carries the per-runtime accuracy table regardless.
-        continue-on-error: true
+        # the capture as root. HARD GATE: the step fails when any runtime is
+        # below the ≥95% threshold. `set -o pipefail` is required — without it
+        # the exit code is tee's (0), which would mask a failing gate.
         env:
           ATTRBENCH_GATE: "0.95"
         run: |
+          set -o pipefail
           sudo -E env "PATH=$PATH" \
             ATTRBENCH_GATE="$ATTRBENCH_GATE" \
             SENTINEL_AGENT_BIN="$GITHUB_WORKSPACE/agent/target/release/sentinel-agent" \
             ./run.sh --ci | tee attrbench-accuracy.txt
 
-      - name: Upload accuracy report
+      - name: Render accuracy table in the job summary
+        if: always()
+        working-directory: agent/tests/attribution
+        run: |
+          {
+            echo "## Attribution accuracy (≥95% gate)"
+            echo '```'
+            cat attrbench-accuracy.txt 2>/dev/null || echo "(no report produced)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload accuracy report + observed attributions + agent log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: attrbench-accuracy
-          path: agent/tests/attribution/attrbench-accuracy.txt
+          path: |
+            agent/tests/attribution/attrbench-accuracy.txt
+            agent/tests/attribution/agent.log
+            agent/tests/attribution/**/*.observed.json
+          if-no-files-found: warn

@@ -15,14 +15,15 @@
 # a venv whose site-packages path the agent resolves at runtime.
 workload: workload_connect.py
 description: >
-  One outbound connect() issued from inside requests' transport stack
-  (urllib3 connection pool).  The CPython uprobe attributes it to the
-  requests package via the site-packages path walk, NOT to the
-  application's workload_connect.py.
+  One outbound connect() issued from inside requests' transport stack.  The
+  innermost Python frame at the connect(2) syscall is urllib3's
+  util/connection.py:create_connection (which calls sock.connect(sa)), so the
+  CPython uprobe attributes it to the urllib3 package via the site-packages
+  path walk, NOT to the application's workload_connect.py.
 expected:
   - ecosystem: python
     package: urllib3
     version: 2.2.1
-    source_file: /opt/attrbench/python/.venv/lib/python3.11/site-packages/urllib3/connection.py
-    line: 198
+    source_file: /opt/attrbench/python/.venv/lib/python3.11/site-packages/urllib3/util/connection.py
+    line: 73
     syscall: tcp_connect

@@ -287,6 +287,18 @@ async fn load_and_attach(
     kp.attach("tcp_connect", 0)?;
     info!("attached kprobe: tcp_connect");
 
+    // --- openat kprobe (file-open observation; best-effort) -----------
+    if let Some(prog) = ebpf.program_mut("sentinel_openat") {
+        let op: &mut KProbe = prog.try_into()?;
+        op.load()?;
+        // do_sys_openat2 backs open(2)/openat(2)/openat2(2) on modern kernels.
+        if let Err(e) = op.attach("do_sys_openat2", 0) {
+            warn!(error = %e, "failed to attach openat kprobe (do_sys_openat2)");
+        } else {
+            info!("attached kprobe: do_sys_openat2 (openat)");
+        }
+    }
+
     // --- task_exit tracepoint (mandatory) -----------------------------
     if let Some(prog) = ebpf.program_mut("sentinel_task_exit") {
         let tp: &mut TracePoint = prog.try_into()?;
@@ -396,6 +408,9 @@ async fn attach_python_uprobes_loop(ebpf: Arc<Mutex<aya::Ebpf>>) {
     loop {
         let interpreters = python::discover_interpreters();
         for bin in interpreters {
+            // `_PyEval_EvalFrameDefault` lives in libpython*.so for shared
+            // CPython builds; attach to the file that actually exports it.
+            let bin = python::eval_frame_symbol_file(&bin);
             if attached.contains(&bin) {
                 continue;
             }
@@ -504,6 +519,7 @@ async fn consume_ringbuf(
     node_name: &str,
     cluster_name: &str,
 ) {
+    use aya::maps::stack_trace::StackTraceMap;
     use aya::maps::RingBuf as AyaRingBuf;
     let mut guard = ebpf.lock().await;
     let map = match guard.take_map("CONNECT_EVENTS") {
@@ -513,7 +529,15 @@ async fn consume_ringbuf(
             return;
         }
     };
+    // STACK_TRACES holds the userspace call stacks referenced by each event's
+    // stack_id; absence is non-fatal (attribution just degrades).
+    let stack_map = guard
+        .take_map("STACK_TRACES")
+        .and_then(|m| StackTraceMap::try_from(m).ok());
     drop(guard);
+    if stack_map.is_none() {
+        warn!("STACK_TRACES map missing — stack-walk attribution disabled");
+    }
     let mut rb = match AyaRingBuf::try_from(map) {
         Ok(rb) => rb,
         Err(e) => {
@@ -528,8 +552,29 @@ async fn consume_ringbuf(
             // Safety: BPF only writes ConnectEvent structs into this ringbuf.
             let evt: ConnectEvent =
                 unsafe { core::ptr::read_unaligned(item.as_ptr() as *const ConnectEvent) };
+            // Resolve the captured userspace stack to a list of IPs (innermost
+            // first) for the per-runtime frame walk in process_event.
+            let stack_ips: Vec<u64> = if evt.stack_id >= 0 {
+                stack_map
+                    .as_ref()
+                    .and_then(|st| st.get(&(evt.stack_id as u32), 0).ok())
+                    .map(|trace| trace.frames().iter().map(|f| f.ip).collect())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            debug!(
+                pid = evt.pid,
+                tgid = evt.tgid,
+                syscall_kind = evt.syscall_kind,
+                stack_id = evt.stack_id,
+                frames = stack_ips.len(),
+                py_frame_ptr = evt.py_frame_ptr,
+                "ringbuf event"
+            );
             process_event(
                 evt,
+                &stack_ips,
                 pipeline,
                 &pod_cache,
                 &policy_map,
@@ -567,8 +612,36 @@ fn agent_pid() -> u32 {
     *PID.get_or_init(std::process::id)
 }
 
+/// Go's own runtime/standard-library packages — frames in these sit between the
+/// syscall and the application package on the stack and must be skipped.
+fn is_go_runtime_package(pkg: &str) -> bool {
+    pkg == "runtime"
+        || pkg == "syscall"
+        || pkg == "internal"
+        || pkg.starts_with("runtime/")
+        || pkg.starts_with("internal/")
+}
+
+/// The C library / dynamic loader / common runtime shared objects. Their
+/// build-ids are never the "package" that triggered a syscall, so native frames
+/// in these are skipped during the stack walk.
+fn is_system_library(path: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    file.starts_with("ld-")
+        || file.starts_with("libc")
+        || file.starts_with("libpthread")
+        || file.starts_with("libm")
+        || file.starts_with("libdl")
+        || file.starts_with("libgcc")
+        || file.starts_with("libstdc++")
+        || path.starts_with("/lib/")
+        || path.starts_with("/lib64/")
+        || path.starts_with("/usr/lib/")
+}
+
 pub async fn process_event(
     mut event: ConnectEvent,
+    stack_ips: &[u64],
     pipeline: &mut TelemetryPipeline,
     pod_cache: &PodContextCache,
     policy_map: &PolicyMap,
@@ -605,7 +678,7 @@ pub async fn process_event(
         .timestamp(chrono::Utc::now())
         .pid(event.pid as i64)
         .tid(event.tgid as i64)
-        .syscall_name("tcp_connect")
+        .syscall_name(event.syscall_name())
         .dst_ip(dst_ip_str.clone())
         .dst_port(dst_port_host as i32)
         .protocol("tcp")
@@ -623,38 +696,67 @@ pub async fn process_event(
         }
     }
 
-    // Per-runtime attribution — try Python, Node, Go, JVM, then native.
-    if let Some(frame) = python::resolve_frame(event.tgid, 0) {
+    // Per-runtime attribution. Python uses its stashed eval-frame (no stack
+    // walk). Every other runtime walks the captured userspace stack from the
+    // syscall site outward and takes the FIRST frame that resolves to an
+    // application package — the top frames are libc / the language runtime, not
+    // the package that triggered the syscall, so per-frame we skip runtime and
+    // system-library frames.
+    if let Some(frame) = python::resolve_frame(event.tgid, event.py_frame_ptr) {
+        let version = python::resolve_version(&frame.filename);
         builder = builder
             .language("python")
-            .package_name(&frame.package_name.unwrap_or_default())
+            .package_name(&frame.package_name.clone().unwrap_or_default())
+            .package_version(&version)
             .function_name(&frame.function)
-            .file_name(&frame.filename);
-    } else if event.user_ip != 0 {
-        if let Some(frame) = nodejs::resolve_frame(event.tgid, event.user_ip) {
-            builder = builder
-                .language("nodejs")
-                .package_name(&frame.package_name)
-                .function_name(&frame.function)
-                .file_name(&frame.filename);
-        } else if let Some(frame) = golang::resolve_frame(event.tgid, event.user_ip) {
-            builder = builder
-                .language("go")
-                .package_name(&golang::extract_go_package(&frame.function).unwrap_or_default())
-                .function_name(&frame.function)
-                .file_name(&frame.binary_path);
-        } else if let Some(frame) = jvm::resolve_frame(event.tgid, event.user_ip) {
-            builder = builder
-                .language("jvm")
-                .package_name(&frame.package_name)
-                .function_name(&frame.method_name)
-                .file_name(&frame.jar_path);
-        } else if let Some(frame) = native::resolve_frame(event.tgid, event.user_ip) {
-            builder = builder
-                .language("native")
-                .package_name(&frame.build_id)
-                .function_name(&frame.function_name)
-                .file_name(&frame.binary_path);
+            .file_name(&frame.filename)
+            .line_number(frame.line_number as i32);
+    } else {
+        'walk: for &ip in stack_ips {
+            if ip == 0 {
+                continue;
+            }
+            if let Some(frame) = nodejs::resolve_frame(event.tgid, ip) {
+                if !frame.package_name.is_empty() {
+                    builder = builder
+                        .language("nodejs")
+                        .package_name(&frame.package_name)
+                        .function_name(&frame.function)
+                        .file_name(&frame.filename);
+                    break 'walk;
+                }
+            }
+            if let Some(frame) = golang::resolve_frame(event.tgid, ip) {
+                let pkg = golang::extract_go_package(&frame.function).unwrap_or_default();
+                if !pkg.is_empty() && !is_go_runtime_package(&pkg) {
+                    builder = builder
+                        .language("go")
+                        .package_name(&pkg)
+                        .function_name(&frame.function)
+                        .file_name(&frame.binary_path);
+                    break 'walk;
+                }
+            }
+            if let Some(frame) = jvm::resolve_frame(event.tgid, ip) {
+                if !frame.package_name.is_empty() && !frame.package_name.starts_with("java.") {
+                    builder = builder
+                        .language("jvm")
+                        .package_name(&frame.package_name)
+                        .function_name(&frame.method_name)
+                        .file_name(&frame.jar_path);
+                    break 'walk;
+                }
+            }
+            if let Some(frame) = native::resolve_ip(event.tgid, ip) {
+                if !frame.build_id.is_empty() && !is_system_library(&frame.binary_path) {
+                    builder = builder
+                        .language("native")
+                        .package_name(&frame.build_id)
+                        .function_name(&frame.function_name)
+                        .file_name(&frame.binary_path);
+                    break 'walk;
+                }
+            }
         }
     }
 

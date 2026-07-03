@@ -1,4 +1,4 @@
-# Makefile for libsentinel_jvmti.so
+# Makefile for libjvmti_symbols.so
 #
 # Requires JAVA_HOME to point to a JDK with jvmti.h.
 # Example:
@@ -10,10 +10,10 @@ INCLUDES := -I$(JAVA_HOME)/include -I$(JAVA_HOME)/include/linux
 
 .PHONY: all clean
 
-all: libsentinel_jvmti.so
+all: libjvmti_symbols.so
 
-libsentinel_jvmti.so: sentinel_jvmti.c
+libjvmti_symbols.so: sentinel_jvmti.c
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $<
 
 clean:
-	rm -f libsentinel_jvmti.so
+	rm -f libjvmti_symbols.so
