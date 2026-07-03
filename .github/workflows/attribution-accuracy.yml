@@ -70,6 +70,21 @@ jobs:
         working-directory: agent
         run: cargo build --release --bin sentinel-agent
 
+      - name: Stage JVM deps (okhttp 4.12.0 + okio 3.6.0 + kotlin-stdlib 1.9.10 + JVMTI .so)
+        run: |
+          DEPS=agent/tests/attribution/jvm/.deps
+          mkdir -p "$DEPS"
+          curl -sL -o "$DEPS/okhttp-4.12.0.jar" \
+            https://repo1.maven.org/maven2/com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar
+          curl -sL -o "$DEPS/okio-jvm-3.6.0.jar" \
+            https://repo1.maven.org/maven2/com/squareup/okio/okio-jvm/3.6.0/okio-jvm-3.6.0.jar
+          curl -sL -o "$DEPS/kotlin-stdlib-1.9.10.jar" \
+            https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.10/kotlin-stdlib-1.9.10.jar
+          # Build the JVMTI symbol agent from source (needs JDK headers).
+          JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(which javac)")")")"
+          make -C agent/jvmti-agent JAVA_HOME="$JAVA_HOME"
+          cp agent/jvmti-agent/libjvmti_symbols.so "$DEPS/"
+
       - name: Run attribution benchmark (capture + gate)
         working-directory: agent/tests/attribution
         # The agent must load BPF (CAP_BPF/CAP_PERFMON/CAP_SYS_PTRACE), so run
