@@ -346,30 +346,30 @@ fn try_python_eval_frame(ctx: ProbeContext) -> Result<(), i64> {
     // Result<(), i64>; we ignore the result.
     let _ = PYTHON_LAST_FRAME.insert(&tgid, &frame_ptr, 0);
 
-    // CPython layout:
-    //   PyFrameObject:
-    //     +0x28  f_code    (PyCodeObject*)
+    // CPython 3.11 layout (offsets verified empirically against python:3.11):
+    //   _PyInterpreterFrame (the arg to _PyEval_EvalFrameDefault):
+    //     +0x20  f_code    (PyCodeObject*)   — +0x28 is frame_obj, lazily NULL
     //   PyCodeObject:
-    //     +0x60  co_filename (PyObject*  -> PyASCIIObject)
+    //     +0x70  co_filename (PyObject*  -> PyASCIIObject)
     //   PyASCIIObject:
     //     +0x10  length     (Py_ssize_t)
     //     +0x18  hash
     //     +0x20  state      (u8: kind + compact + ascii bits)
-    //     compact-ASCII payload starts at +0x30 (sizeof PyASCIIObject)
+    //     compact-ASCII payload starts at +0x30 (3.11 PyASCIIObject has a wstr)
     //
-    // Offsets are version-dependent; userspace verifies them via DWARF.
+    // Offsets are version-dependent; userspace verifies them via /proc/mem.
     // For the BPF fast path we attempt the 3.11 layout and bail on
     // probe-read failure (userspace falls back to /proc/<pid>/mem).
     //
     // NB: the frame lives in the *user* address space of the Python
     // process, so we use bpf_probe_read_user, not bpf_probe_read_kernel.
     let f_code: u64 =
-        match unsafe { bpf_probe_read_user((frame_ptr as *const u8).add(0x28) as *const u64) } {
+        match unsafe { bpf_probe_read_user((frame_ptr as *const u8).add(0x20) as *const u64) } {
             Ok(v) => v,
             Err(_) => 0,
         };
     let co_filename: u64 = if f_code != 0 {
-        unsafe { bpf_probe_read_user((f_code as *const u8).add(0x60) as *const u64) }.unwrap_or(0)
+        unsafe { bpf_probe_read_user((f_code as *const u8).add(0x70) as *const u64) }.unwrap_or(0)
     } else {
         0
     };

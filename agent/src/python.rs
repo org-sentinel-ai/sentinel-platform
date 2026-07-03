@@ -200,19 +200,19 @@ pub fn resolve_frame(pid: u32, frame_ptr: u64) -> Option<PythonFrame> {
     if frame_ptr == 0 {
         return None;
     }
-    let filename = match read_co_filename(pid, frame_ptr) {
-        Ok(s) => s,
+    let (filename, line_number) = match read_frame_info(pid, frame_ptr) {
+        Ok(fi) => fi,
         Err(e) => {
-            debug!(pid, frame_ptr, error = %e, "py: failed to read co_filename");
+            debug!(pid, frame_ptr, error = %e, "py: failed to read frame info");
             return None;
         }
     };
     let package = path_to_package(&filename);
-    debug!(pid, frame_ptr, %filename, ?package, "py: resolved frame");
+    debug!(pid, frame_ptr, %filename, line_number, ?package, "py: resolved frame");
     Some(PythonFrame {
         filename: filename.clone(),
         function: String::new(), // future: read co_name
-        line_number: 0,          // future: decode f_lineno from f_code's lnotab
+        line_number,
         package_name: package,
     })
 }
@@ -220,13 +220,22 @@ pub fn resolve_frame(pid: u32, frame_ptr: u64) -> Option<PythonFrame> {
 /// Read `co_filename` from a CPython `_PyInterpreterFrame` via
 /// `/proc/<pid>/mem`.
 ///
-/// CPython 3.11 layout (pinned CI — offsets verified against `_PyInterpreterFrame`
-/// whose `f_code` is at the same offset as `PyFrameObject.f_code`):
+/// CPython 3.11 layout (pinned CI — offsets verified empirically against a real
+/// python:3.11 build via ctypes struct introspection). NOTE: the argument to
+/// `_PyEval_EvalFrameDefault` is a `_PyInterpreterFrame*`, NOT a `PyFrameObject*` —
+/// its `f_code` lives at +0x20 (+0x28 is `frame_obj`, which is lazily NULL for most
+/// executing frames, the source of the old "null f_code" failures). `co_filename`
+/// in `PyCodeObject` is at +0x70 (past the co_localsplusnames/kinds pointers).
 ///
+/// _PyInterpreterFrame:
 /// | Offset | Type            | Field         |
 /// |--------|-----------------|---------------|
-/// | +0x28  | `PyCodeObject*` | `f_code`      |
-/// | +0x60  | `PyObject*`     | `co_filename` |
+/// | +0x20  | `PyCodeObject*` | `f_code`      |
+///
+/// PyCodeObject:
+/// | +0x70  | `PyObject*`     | `co_filename` |
+///
+/// PyASCIIObject (the `co_filename` str, 3.11 has a trailing `wstr` so payload=0x30):
 /// | +0x10  | `Py_ssize_t`    | `length`      |
 /// | +0x20  | `u8`            | `state`       |
 /// | +0x30  | `u8[]`          | ASCII payload |
@@ -234,20 +243,29 @@ pub fn resolve_frame(pid: u32, frame_ptr: u64) -> Option<PythonFrame> {
 /// Only compact-ASCII strings are decoded; non-ASCII strings return
 /// `ErrorKind::Unsupported`.  Every read is bounded (max 4096 bytes).
 ///
+/// Reads `f_code` once, then resolves both `co_filename` (the source path)
+/// and the exact executing line number (decoded from `co_linetable` +
+/// `prev_instr`).  Returns `(filename, line_number)`; `line_number` is 0
+/// when the line table cannot be decoded (attribution still succeeds on the
+/// filename alone).
+///
 /// Requires `CAP_SYS_PTRACE` against the target process (granted by
 /// the DaemonSet manifest).  On macOS the function returns Unsupported.
-fn read_co_filename(_pid: u32, _frame_ptr: u64) -> std::io::Result<String> {
+fn read_frame_info(_pid: u32, _frame_ptr: u64) -> std::io::Result<(String, u32)> {
     #[cfg(target_os = "linux")]
     {
         let mem_path = format!("/proc/{}/mem", _pid);
         let mem = std::fs::File::open(&mem_path)?;
 
-        // 1. Read f_code from _PyInterpreterFrame at offset 0x28
-        let f_code = {
+        let read_u64 = |addr: u64| -> std::io::Result<u64> {
             let mut buf = [0u8; 8];
-            mem.read_exact_at(&mut buf, _frame_ptr + 0x28)?;
-            u64::from_le_bytes(buf)
+            mem.read_exact_at(&mut buf, addr)?;
+            Ok(u64::from_le_bytes(buf))
         };
+
+        // 1. Read f_code from _PyInterpreterFrame at offset 0x20.
+        //    (0x28 is frame_obj, lazily NULL for executing frames.)
+        let f_code = read_u64(_frame_ptr + 0x20)?;
         if f_code == 0 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
@@ -255,57 +273,21 @@ fn read_co_filename(_pid: u32, _frame_ptr: u64) -> std::io::Result<String> {
             ));
         }
 
-        // 2. Read co_filename from PyCodeObject at offset 0x60
-        let co_filename = {
-            let mut buf = [0u8; 8];
-            mem.read_exact_at(&mut buf, f_code + 0x60)?;
-            u64::from_le_bytes(buf)
-        };
+        // 2. Read co_filename from PyCodeObject at offset 0x70.
+        let co_filename = read_u64(f_code + 0x70)?;
         if co_filename == 0 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 "null co_filename",
             ));
         }
+        let filename = read_pyascii(&mem, co_filename)?;
 
-        // 3. Read PyASCIIObject.length at offset 0x10 (Py_ssize_t)
-        let length = {
-            let mut buf = [0u8; 8];
-            mem.read_exact_at(&mut buf, co_filename + 0x10)?;
-            i64::from_le_bytes(buf)
-        };
-        if length < 0 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "negative string length",
-            ));
-        }
-        let length = (length as usize).min(4096);
+        // 3. Decode the executing line from co_linetable + prev_instr. Any
+        //    failure here is non-fatal — attribution still works on the path.
+        let line = read_line_number(&mem, _frame_ptr, f_code).unwrap_or(0);
 
-        // 4. Read state byte at offset 0x20
-        let state = {
-            let mut buf = [0u8; 1];
-            mem.read_exact_at(&mut buf, co_filename + 0x20)?;
-            buf[0]
-        };
-
-        let compact = (state & 0x20) != 0;
-        // kind field occupies bits 2-4 in CPython 3.11's PyASCIIObject
-        let kind = (state >> 2) & 0x07;
-        if !compact || kind != 1 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "non-compact-ascii PyUnicode",
-            ));
-        }
-
-        // 5. Read the ASCII payload at co_filename + sizeof(PyASCIIObject) = +0x30
-        let mut payload = vec![0u8; length];
-        if length > 0 {
-            mem.read_exact_at(&mut payload, co_filename + 0x30)?;
-        }
-
-        Ok(String::from_utf8_lossy(&payload).into_owned())
+        Ok((filename, line))
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -314,6 +296,174 @@ fn read_co_filename(_pid: u32, _frame_ptr: u64) -> std::io::Result<String> {
             "CPython frame resolution only supported on Linux",
         ))
     }
+}
+
+/// Decode a compact-ASCII `PyASCIIObject` at `obj_ptr` from target memory.
+#[cfg(target_os = "linux")]
+fn read_pyascii(mem: &std::fs::File, obj_ptr: u64) -> std::io::Result<String> {
+    // PyASCIIObject: length @0x10, state @0x20, payload @0x30 (3.11 has a wstr).
+    let length = {
+        let mut buf = [0u8; 8];
+        mem.read_exact_at(&mut buf, obj_ptr + 0x10)?;
+        i64::from_le_bytes(buf)
+    };
+    if length < 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "negative string length",
+        ));
+    }
+    let length = (length as usize).min(4096);
+
+    let state = {
+        let mut buf = [0u8; 1];
+        mem.read_exact_at(&mut buf, obj_ptr + 0x20)?;
+        buf[0]
+    };
+    let compact = (state & 0x20) != 0;
+    let kind = (state >> 2) & 0x07; // 1 == 1-byte (latin-1/ascii)
+    if !compact || kind != 1 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "non-compact-ascii PyUnicode",
+        ));
+    }
+
+    let mut payload = vec![0u8; length];
+    if length > 0 {
+        mem.read_exact_at(&mut payload, obj_ptr + 0x30)?;
+    }
+    Ok(String::from_utf8_lossy(&payload).into_owned())
+}
+
+/// Decode the exact executing line number of a CPython 3.11 frame.
+///
+/// Reads `prev_instr` (the current instruction pointer) from the
+/// `_PyInterpreterFrame`, computes the byte offset into the code object's
+/// inline bytecode (`co_code_adaptive` @ +0xb8), then walks `co_linetable`
+/// (PEP 626 location table) to map that offset to a source line.
+#[cfg(target_os = "linux")]
+fn read_line_number(mem: &std::fs::File, frame_ptr: u64, f_code: u64) -> std::io::Result<u32> {
+    let read_u64 = |addr: u64| -> std::io::Result<u64> {
+        let mut buf = [0u8; 8];
+        mem.read_exact_at(&mut buf, addr)?;
+        Ok(u64::from_le_bytes(buf))
+    };
+    let read_i32 = |addr: u64| -> std::io::Result<i32> {
+        let mut buf = [0u8; 4];
+        mem.read_exact_at(&mut buf, addr)?;
+        Ok(i32::from_le_bytes(buf))
+    };
+
+    // prev_instr @ frame+0x38 points into co_code_adaptive @ f_code+0xb8.
+    let prev_instr = read_u64(frame_ptr + 0x38)?;
+    let code_base = f_code + 0xb8;
+    if prev_instr < code_base {
+        return Ok(0);
+    }
+    let lasti = (prev_instr - code_base) as usize; // byte offset
+
+    let firstlineno = read_i32(f_code + 0x48)?; // co_firstlineno
+    if firstlineno < 0 {
+        return Ok(0);
+    }
+
+    // co_linetable is a PyBytesObject @ f_code+0x88: size @0x10, payload @0x20.
+    let linetable_obj = read_u64(f_code + 0x88)?;
+    if linetable_obj == 0 {
+        return Ok(0);
+    }
+    let lt_len = {
+        let mut buf = [0u8; 8];
+        mem.read_exact_at(&mut buf, linetable_obj + 0x10)?;
+        i64::from_le_bytes(buf)
+    };
+    if lt_len <= 0 {
+        return Ok(0);
+    }
+    let lt_len = (lt_len as usize).min(1 << 16);
+    let mut linetable = vec![0u8; lt_len];
+    mem.read_exact_at(&mut linetable, linetable_obj + 0x20)?;
+
+    Ok(decode_line(&linetable, firstlineno, lasti).max(0) as u32)
+}
+
+/// Walk a CPython 3.11 `co_linetable` (PEP 626 location table) and return the
+/// source line covering bytecode byte-offset `lasti`, or -1 if none.
+///
+/// Format (verified empirically against python:3.11): each entry begins with a
+/// byte `1_CCCC_LLL` — bit 7 set, `code = (b>>3)&0xf`, `length = (b&7)+1` code
+/// units (2 bytes each). The `code` selects the line delta + trailing bytes:
+///   15 (NONE): no line; 14 (LONG) / 13 (NO_COLUMNS): signed-varint line delta;
+///   10/11/12 (ONE_LINE0/1/2): delta = code-10, +2 column bytes;
+///   0-9 (SHORT): delta 0, +1 column byte.
+fn decode_line(linetable: &[u8], firstlineno: i32, lasti: usize) -> i32 {
+    let b = linetable;
+    let mut i = 0usize;
+    let mut line = firstlineno;
+    let mut addr = 0usize; // code units consumed so far
+
+    // signed/unsigned varint readers over `b` starting at index `i`.
+    fn scan_varint(b: &[u8], i: &mut usize) -> u32 {
+        let mut val: u32 = 0;
+        let mut shift = 0u32;
+        loop {
+            if *i >= b.len() {
+                break;
+            }
+            let byte = b[*i];
+            *i += 1;
+            val |= ((byte & 0x3f) as u32) << shift;
+            shift += 6;
+            if byte & 0x40 == 0 {
+                break;
+            }
+        }
+        val
+    }
+    fn scan_svarint(b: &[u8], i: &mut usize) -> i32 {
+        let u = scan_varint(b, i);
+        if u & 1 != 0 {
+            -((u >> 1) as i32)
+        } else {
+            (u >> 1) as i32
+        }
+    }
+
+    while i < b.len() {
+        let first = b[i];
+        i += 1;
+        let code = (first >> 3) & 0x0f;
+        let length = ((first & 0x07) + 1) as usize; // code units
+        let (line_delta, has_line) = match code {
+            15 => (0i32, false), // NONE
+            14 => {
+                // LONG: signed line delta, then end-line + start-col + end-col
+                let d = scan_svarint(b, &mut i);
+                let _ = scan_varint(b, &mut i);
+                let _ = scan_varint(b, &mut i);
+                let _ = scan_varint(b, &mut i);
+                (d, true)
+            }
+            13 => (scan_svarint(b, &mut i), true), // NO_COLUMNS
+            10 | 11 | 12 => {
+                i += 2; // two column bytes
+                ((code as i32) - 10, true)
+            }
+            _ => {
+                i += 1; // short form: one column byte
+                (0, true)
+            }
+        };
+        line += line_delta;
+        let start = addr * 2;
+        let end = (addr + length) * 2;
+        if start <= lasti && lasti < end {
+            return if has_line { line } else { -1 };
+        }
+        addr += length;
+    }
+    -1
 }
 
 /// Resolve the installed package version for a site-packages source file.
@@ -657,6 +807,38 @@ mod tests {
     #[test]
     fn resolve_frame_zero_returns_none() {
         assert!(resolve_frame(1, 0).is_none());
+    }
+
+    #[test]
+    fn decode_line_matches_cpython_311_linetable() {
+        // Real co_linetable captured from python:3.11 for a function whose
+        // `co_firstlineno` is 4, with `co_lines()`:
+        //   [0,2)->4  [2,4)->5  [4,6)->5  [6,10)->5  [10,12)->5
+        // (bytes: 80 00 d8 0b 0c 88 71 89 35 80 4c)
+        let lt = [
+            0x80, 0x00, 0xd8, 0x0b, 0x0c, 0x88, 0x71, 0x89, 0x35, 0x80, 0x4c,
+        ];
+        assert_eq!(decode_line(&lt, 4, 0), 4); // prologue @ def line
+        assert_eq!(decode_line(&lt, 4, 2), 5);
+        assert_eq!(decode_line(&lt, 4, 4), 5);
+        assert_eq!(decode_line(&lt, 4, 6), 5);
+        assert_eq!(decode_line(&lt, 4, 8), 5);
+        assert_eq!(decode_line(&lt, 4, 10), 5);
+        // Past the end of the table -> no covering entry.
+        assert_eq!(decode_line(&lt, 4, 1000), -1);
+    }
+
+    #[test]
+    fn decode_line_second_fixture() {
+        // A second real linetable (function with an intermediate statement):
+        //   bytes: 80 00 d8 06 07 80 41 d8 0b 0c 80 48, co_firstlineno = 2
+        let lt = [
+            0x80, 0x00, 0xd8, 0x06, 0x07, 0x80, 0x41, 0xd8, 0x0b, 0x0c, 0x80, 0x48,
+        ];
+        // First entry (SHORT, len 1) covers [0,2) at the def line.
+        assert_eq!(decode_line(&lt, 2, 0), 2);
+        // Following ONE_LINE1 entry advances one line.
+        assert_eq!(decode_line(&lt, 2, 2), 3);
     }
 
     // ── resolve_version tests ──────────────────────────────────────────
