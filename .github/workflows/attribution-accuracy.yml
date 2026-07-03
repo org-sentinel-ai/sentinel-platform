@@ -73,21 +73,36 @@ jobs:
       - name: Run attribution benchmark (capture + gate)
         working-directory: agent/tests/attribution
         # The agent must load BPF (CAP_BPF/CAP_PERFMON/CAP_SYS_PTRACE), so run
-        # the capture as root. Gate is advisory for now (continue-on-error)
-        # while CPython/runtime-version offsets are tuned to the runner images;
-        # the uploaded report carries the per-runtime accuracy table regardless.
-        continue-on-error: true
+        # the capture as root. HARD GATE: the step fails when any runtime is
+        # below the ≥95% threshold. `set -o pipefail` is required — without it
+        # the exit code is tee's (0), which would mask a failing gate.
         env:
           ATTRBENCH_GATE: "0.95"
         run: |
+          set -o pipefail
           sudo -E env "PATH=$PATH" \
             ATTRBENCH_GATE="$ATTRBENCH_GATE" \
             SENTINEL_AGENT_BIN="$GITHUB_WORKSPACE/agent/target/release/sentinel-agent" \
             ./run.sh --ci | tee attrbench-accuracy.txt
 
-      - name: Upload accuracy report
+      - name: Render accuracy table in the job summary
+        if: always()
+        working-directory: agent/tests/attribution
+        run: |
+          {
+            echo "## Attribution accuracy (≥95% gate)"
+            echo '```'
+            cat attrbench-accuracy.txt 2>/dev/null || echo "(no report produced)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload accuracy report + observed attributions + agent log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: attrbench-accuracy
-          path: agent/tests/attribution/attrbench-accuracy.txt
+          path: |
+            agent/tests/attribution/attrbench-accuracy.txt
+            agent/tests/attribution/agent.log
+            agent/tests/attribution/**/*.observed.json
+          if-no-files-found: warn
