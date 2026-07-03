@@ -448,6 +448,65 @@ fn parse_version(metadata: &str) -> Option<String> {
     None
 }
 
+/// Return the file that actually exports `_PyEval_EvalFrameDefault` for this
+/// interpreter — the binary itself for a statically-linked python, or its
+/// `libpython3.x.so` for a shared build (the common modern case, e.g. the
+/// python.org / hostedtoolcache builds). Attaching the uprobe to the bare
+/// interpreter binary fails with "error resolving symbol" when the eval loop
+/// lives in the shared library.
+pub fn eval_frame_symbol_file(interp: &Path) -> PathBuf {
+    resolve_eval_frame_file(interp).unwrap_or_else(|| interp.to_path_buf())
+}
+
+#[cfg(target_os = "linux")]
+fn resolve_eval_frame_file(interp: &Path) -> Option<PathBuf> {
+    const SYM: &str = "_PyEval_EvalFrameDefault";
+    let data = std::fs::read(interp).ok()?;
+    let elf = goblin::elf::Elf::parse(&data).ok()?;
+
+    // 1. The interpreter binary exports the symbol itself -> attach to it.
+    let exports = elf
+        .dynsyms
+        .iter()
+        .any(|s| elf.dynstrtab.get_at(s.st_name) == Some(SYM));
+    if exports {
+        return Some(interp.to_path_buf());
+    }
+
+    // 2. Find the needed libpython soname (DT_NEEDED).
+    let soname = elf
+        .libraries
+        .iter()
+        .find(|l| l.starts_with("libpython3") && l.contains(".so"))
+        .map(|l| l.to_string())?;
+
+    // 3. Search RUNPATH/RPATH ($ORIGIN -> interp dir), ../lib, and standard dirs.
+    let interp_dir = interp.parent()?;
+    let origin = interp_dir.to_string_lossy();
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for rp in elf.runpaths.iter().chain(elf.rpaths.iter()) {
+        for part in rp.split(':') {
+            dirs.push(PathBuf::from(part.replace("$ORIGIN", &origin)));
+        }
+    }
+    dirs.push(interp_dir.join("../lib"));
+    dirs.push(PathBuf::from("/usr/lib"));
+    dirs.push(PathBuf::from("/usr/lib/x86_64-linux-gnu"));
+    dirs.push(PathBuf::from("/lib/x86_64-linux-gnu"));
+    for d in dirs {
+        let cand = d.join(&soname);
+        if cand.exists() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "linux"))]
+fn resolve_eval_frame_file(_interp: &Path) -> Option<PathBuf> {
+    None
+}
+
 /// Inspect every PID currently visible in `/proc` and return the set of
 /// distinct interpreter binaries we should attach a uprobe to.
 ///

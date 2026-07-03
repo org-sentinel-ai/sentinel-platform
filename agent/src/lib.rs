@@ -408,6 +408,9 @@ async fn attach_python_uprobes_loop(ebpf: Arc<Mutex<aya::Ebpf>>) {
     loop {
         let interpreters = python::discover_interpreters();
         for bin in interpreters {
+            // `_PyEval_EvalFrameDefault` lives in libpython*.so for shared
+            // CPython builds; attach to the file that actually exports it.
+            let bin = python::eval_frame_symbol_file(&bin);
             if attached.contains(&bin) {
                 continue;
             }
