@@ -67,8 +67,11 @@ if [[ "${MODE}" == "ci" ]]; then
   fi
 
   echo "==> starting agent (shadow mode, attrbench sink=${SINK})"
+  # Debug logging so the uploaded agent.log is diagnostic (per-event stack frame
+  # counts, resolver decisions) when a runtime row is 0%.
   SENTINEL_ATTRBENCH_NDJSON="${SINK}" \
   SENTINEL_ENFORCEMENT_MODE="shadow" \
+  SENTINEL_LOG_LEVEL="${ATTRBENCH_AGENT_LOG:-debug}" \
     "${AGENT_BIN}" --node-name attrbench --cluster-name attrbench \
     >"${HERE}/agent.log" 2>&1 &
   AGENT_PID=$!

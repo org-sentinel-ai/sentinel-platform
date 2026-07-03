@@ -261,6 +261,23 @@ pub fn sentinel_openat(ctx: ProbeContext) -> u32 {
 
 #[inline(always)]
 fn try_sentinel_openat(ctx: ProbeContext) -> Result<u32, u32> {
+    // Only attribute WRITE-intent opens (the FILE_WRITE lane). openat fires on
+    // every file read system-wide (~thousands/sec) — emitting them all floods
+    // the ringbuf and drops the events we care about. do_sys_openat2's 3rd arg
+    // is `struct open_how *how`; its first u64 is `flags`. O_ACCMODE = 3
+    // (RDONLY=0/WRONLY=1/RDWR=2), O_CREAT = 0x40.
+    let how: *const u8 = match ctx.arg::<*const u8>(2) {
+        Some(p) => p,
+        None => return Ok(0),
+    };
+    let flags: u64 = match unsafe { bpf_probe_read_kernel(how as *const u64) } {
+        Ok(f) => f,
+        Err(_) => return Ok(0),
+    };
+    if (flags & 3) == 0 && (flags & 0x40) == 0 {
+        return Ok(0); // read-only open — ignore
+    }
+
     let pid_tgid = bpf_get_current_pid_tgid();
     let pid = (pid_tgid & 0xFFFFFFFF) as u32;
     let tgid = (pid_tgid >> 32) as u32;
