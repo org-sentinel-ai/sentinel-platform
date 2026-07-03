@@ -86,10 +86,17 @@ void JNICALL cb_compiled_method_load(jvmtiEnv *jvmti, jmethodID method,
     write_compiled_method(jvmti, method, code_addr, code_size);
 }
 
-JNIEXPORT jint JNICALL Agent_OnLoad(jvmtiEnv *jvmti, char *options, void *reserved)
+JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM *vm, char *options, void *reserved)
 {
     (void)options;
     (void)reserved;
+
+    jvmtiEnv *jvmti = NULL;
+    jint rc = (*vm)->GetEnv(vm, (void**)&jvmti, JVMTI_VERSION_1_2);
+    if (rc != JNI_OK || jvmti == NULL) {
+        fprintf(stderr, "sentinel_jvmti: failed to obtain jvmtiEnv (rc=%d)\n", (int)rc);
+        return 0;
+    }
 
     jvmtiCapabilities caps;
     jvmtiEventCallbacks callbacks;
@@ -129,9 +136,9 @@ JNIEXPORT jint JNICALL Agent_OnLoad(jvmtiEnv *jvmti, char *options, void *reserv
     return 0;
 }
 
-JNIEXPORT void JNICALL Agent_OnUnload(jvmtiEnv *jvmti)
+JNIEXPORT void JNICALL Agent_OnUnload(JavaVM *vm)
 {
-    (void)jvmti;
+    (void)vm;
     if (perf_map) {
         fclose(perf_map);
         perf_map = NULL;

@@ -13,15 +13,24 @@ Ground truth lives in workload_openat.truth.yaml.
 
 import os
 import tempfile
+import time
 
 import yaml
 
-fd, path = tempfile.mkstemp(suffix=".yaml")
-os.close(fd)
-try:
-    # yaml.safe_dump opens `path` for writing from inside the PyYAML
-    # package, so the resulting openat() is attributed to `yaml`.
-    with open(path, "w") as f:
-        yaml.safe_dump({"sentinel": "attrbench"}, f)
-finally:
-    os.unlink(path)
+# NOTE (fixture caveat): the openat() below is issued by the workload's own
+# `open(path, "w")`, NOT from inside PyYAML (PyYAML's dump takes an already-open
+# stream and never opens files). So this currently attributes to the workload
+# file, not `yaml`. Reaching the yaml/__init__.py truth needs a package whose
+# API actually opens the file internally — tracked as a fixture redesign.
+#
+# Looped for ~16s so the uprobe-discovery loop attaches to this interpreter and
+# the process stays alive for the /proc/<pid>/mem frame resolver.
+for _ in range(16):
+    fd, path = tempfile.mkstemp(suffix=".yaml")
+    os.close(fd)
+    try:
+        with open(path, "w") as f:
+            yaml.safe_dump({"sentinel": "attrbench"}, f)
+    finally:
+        os.unlink(path)
+    time.sleep(1)
