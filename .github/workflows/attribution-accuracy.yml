@@ -46,6 +46,13 @@ jobs:
         with:
           go-version: "1.23"
 
+      # Pin CPython to 3.11: the BPF frame offsets and the python truth fixtures'
+      # source_file paths (.../python3.11/site-packages/...) are 3.11-specific.
+      # setup-python makes `python3` resolve to 3.11 so the capture venv is 3.11.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
       - name: Install bpf-linker + LLVM + runtime toolchains
         run: |
           sudo apt-get update

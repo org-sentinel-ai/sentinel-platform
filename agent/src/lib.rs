@@ -698,12 +698,15 @@ pub async fn process_event(
     // application package — the top frames are libc / the language runtime, not
     // the package that triggered the syscall, so per-frame we skip runtime and
     // system-library frames.
-    if let Some(frame) = python::resolve_frame(event.tgid, 0) {
+    if let Some(frame) = python::resolve_frame(event.tgid, event.py_frame_ptr) {
+        let version = python::resolve_version(&frame.filename);
         builder = builder
             .language("python")
-            .package_name(&frame.package_name.unwrap_or_default())
+            .package_name(&frame.package_name.clone().unwrap_or_default())
+            .package_version(&version)
             .function_name(&frame.function)
-            .file_name(&frame.filename);
+            .file_name(&frame.filename)
+            .line_number(frame.line_number as i32);
     } else {
         'walk: for &ip in stack_ips {
             if ip == 0 {

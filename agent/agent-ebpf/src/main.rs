@@ -54,6 +54,10 @@ pub struct ConnectEvent {
     /// to find the first application-package frame — the top frame is libc /
     /// the language runtime, not the package that triggered the syscall.
     pub stack_id: i64,
+    /// The most-recent CPython `_PyInterpreterFrame*` for this tgid (read from
+    /// `PYTHON_LAST_FRAME`), or 0. Lets userspace resolve the Python call site
+    /// that issued the syscall — Python doesn't use the native stack walk.
+    pub py_frame_ptr: u64,
     /// Which syscall produced this event: 0 = tcp_connect, 1 = openat,
     /// 2 = execve. Userspace maps this to the `syscall_name` field.
     pub syscall_kind: u8,
@@ -202,7 +206,7 @@ fn try_sentinel_tcp_connect(ctx: ProbeContext) -> Result<u32, u32> {
     }
 
     // Reach into the per-thread frame cache to attach Python attribution.
-    let _py_frame_ptr = unsafe { PYTHON_LAST_FRAME.get(&tgid).copied() }.unwrap_or(0);
+    let py_frame_ptr = unsafe { PYTHON_LAST_FRAME.get(&tgid).copied() }.unwrap_or(0);
 
     // Capture the userspace call stack so userspace can walk past libc / the
     // language runtime to the application-package frame. BPF_F_USER_STACK = 1<<8.
@@ -220,6 +224,7 @@ fn try_sentinel_tcp_connect(ctx: ProbeContext) -> Result<u32, u32> {
             timestamp_ns: 0,
             user_ip: 0, // superseded by stack_id; kept for ABI/back-compat
             stack_id,
+            py_frame_ptr,
             syscall_kind: SYSCALL_TCP_CONNECT,
             enforcement_action: action,
             _pad: [0; 6],
@@ -284,6 +289,7 @@ fn try_sentinel_openat(ctx: ProbeContext) -> Result<u32, u32> {
 
     const BPF_F_USER_STACK: u64 = 256;
     let stack_id = unsafe { STACK_TRACES.get_stackid(&ctx, BPF_F_USER_STACK) }.unwrap_or(-1);
+    let py_frame_ptr = unsafe { PYTHON_LAST_FRAME.get(&tgid).copied() }.unwrap_or(0);
 
     if let Some(mut entry) = CONNECT_EVENTS.reserve::<ConnectEvent>(0) {
         let event = ConnectEvent {
@@ -295,6 +301,7 @@ fn try_sentinel_openat(ctx: ProbeContext) -> Result<u32, u32> {
             timestamp_ns: 0,
             user_ip: 0,
             stack_id,
+            py_frame_ptr,
             syscall_kind: SYSCALL_OPENAT,
             enforcement_action: 0,
             _pad: [0; 6],

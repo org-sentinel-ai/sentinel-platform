@@ -30,6 +30,8 @@
 //! statically known.  Userspace handles the discriminated-union case.
 
 use std::collections::HashMap;
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 use tracing::{debug, trace, warn};
@@ -177,8 +179,18 @@ pub fn path_to_package(path: &str) -> Option<String> {
     None
 }
 
-/// Given a PID and the raw `PyFrameObject *` emitted by BPF, resolve
+/// Given a PID and the raw `_PyInterpreterFrame *` from BPF, resolve
 /// the top-of-stack Python frame.
+///
+/// The returned `PythonFrame` carries the resolved `package_name` (via
+/// `path_to_package`).  Callers that also need the installed version
+/// should call `resolve_version(&frame.filename)` which returns the
+/// `Version:` from the matching `*.dist-info/METADATA`, or `""`.
+///
+/// Signature for callers:
+/// ```ignore
+/// let version = python::resolve_version(&frame.filename);
+/// ```
 ///
 /// This is the userspace half of the uprobe pipeline.  It reads target
 /// memory via `/proc/<pid>/mem`.  On any error (process exited, frame
@@ -204,44 +216,95 @@ pub fn resolve_frame(pid: u32, frame_ptr: u64) -> Option<PythonFrame> {
     })
 }
 
-/// Read the `co_filename` PyUnicode object pointed to indirectly by a
-/// `PyFrameObject *`.  This is platform-dependent (CPython 3.10 vs 3.11
-/// vs 3.12 changed the layout) so we look at the interpreter version
-/// when available and otherwise fall back to the common-case offsets.
+/// Read `co_filename` from a CPython `_PyInterpreterFrame` via
+/// `/proc/<pid>/mem`.
 ///
-/// **Deferred to real-kernel testing**: actually reading `/proc/<pid>/mem`
-/// requires `CAP_SYS_PTRACE` (or the process to be a child of the
-/// agent).  The DaemonSet manifest grants that capability; on the
-/// developer macOS host we exit early.
+/// CPython 3.11 layout (pinned CI — offsets verified against `_PyInterpreterFrame`
+/// whose `f_code` is at the same offset as `PyFrameObject.f_code`):
+///
+/// | Offset | Type            | Field         |
+/// |--------|-----------------|---------------|
+/// | +0x28  | `PyCodeObject*` | `f_code`      |
+/// | +0x60  | `PyObject*`     | `co_filename` |
+/// | +0x10  | `Py_ssize_t`    | `length`      |
+/// | +0x20  | `u8`            | `state`       |
+/// | +0x30  | `u8[]`          | ASCII payload |
+///
+/// Only compact-ASCII strings are decoded; non-ASCII strings return
+/// `ErrorKind::Unsupported`.  Every read is bounded (max 4096 bytes).
+///
+/// Requires `CAP_SYS_PTRACE` against the target process (granted by
+/// the DaemonSet manifest).  On macOS the function returns Unsupported.
 fn read_co_filename(_pid: u32, _frame_ptr: u64) -> std::io::Result<String> {
     #[cfg(target_os = "linux")]
     {
-        // Implementation outline (verified offsets for CPython 3.11):
-        //
-        //   PyFrameObject @ frame_ptr:
-        //     f_code (PyCodeObject*) at offset 0x28
-        //   PyCodeObject @ f_code:
-        //     co_filename (PyUnicodeObject*) at offset 0x60
-        //   PyASCIIObject @ co_filename:
-        //     state.kind     at offset 0x20    (u8, bits 0..2)
-        //     state.compact  at offset 0x20    (u8, bit 5)
-        //     If compact && kind == 1 (ASCII): payload immediately
-        //     follows the PyASCIIObject struct at offset sizeof(PyASCIIObject)
-        //     == 0x30; length is in `length` at offset 0x10 (Py_ssize_t).
-        //
-        // We open /proc/<pid>/mem and pread() the few struct fields we
-        // need.  For brevity (and because the deliverable hard-caps
-        // this implementation at "BPF-verifier-safe + bounded reads"),
-        // we wrap a small helper.
-        //
-        // This codepath is exercised only on Linux with CAP_SYS_PTRACE;
-        // we keep it stubbed to return ENOTSUP until we have a kernel
-        // to validate offsets against (CPython has shipped 3 layout
-        // changes in 18 months).  See agent/TESTING.md.
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "CPython /proc/<pid>/mem reader stub — see agent/TESTING.md",
-        ))
+        let mem_path = format!("/proc/{}/mem", _pid);
+        let mem = std::fs::File::open(&mem_path)?;
+
+        // 1. Read f_code from _PyInterpreterFrame at offset 0x28
+        let f_code = {
+            let mut buf = [0u8; 8];
+            mem.read_exact_at(&mut buf, _frame_ptr + 0x28)?;
+            u64::from_le_bytes(buf)
+        };
+        if f_code == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "null f_code",
+            ));
+        }
+
+        // 2. Read co_filename from PyCodeObject at offset 0x60
+        let co_filename = {
+            let mut buf = [0u8; 8];
+            mem.read_exact_at(&mut buf, f_code + 0x60)?;
+            u64::from_le_bytes(buf)
+        };
+        if co_filename == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "null co_filename",
+            ));
+        }
+
+        // 3. Read PyASCIIObject.length at offset 0x10 (Py_ssize_t)
+        let length = {
+            let mut buf = [0u8; 8];
+            mem.read_exact_at(&mut buf, co_filename + 0x10)?;
+            i64::from_le_bytes(buf)
+        };
+        if length < 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "negative string length",
+            ));
+        }
+        let length = (length as usize).min(4096);
+
+        // 4. Read state byte at offset 0x20
+        let state = {
+            let mut buf = [0u8; 1];
+            mem.read_exact_at(&mut buf, co_filename + 0x20)?;
+            buf[0]
+        };
+
+        let compact = (state & 0x20) != 0;
+        // kind field occupies bits 2-4 in CPython 3.11's PyASCIIObject
+        let kind = (state >> 2) & 0x07;
+        if !compact || kind != 1 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "non-compact-ascii PyUnicode",
+            ));
+        }
+
+        // 5. Read the ASCII payload at co_filename + sizeof(PyASCIIObject) = +0x30
+        let mut payload = vec![0u8; length];
+        if length > 0 {
+            mem.read_exact_at(&mut payload, co_filename + 0x30)?;
+        }
+
+        Ok(String::from_utf8_lossy(&payload).into_owned())
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -250,6 +313,139 @@ fn read_co_filename(_pid: u32, _frame_ptr: u64) -> std::io::Result<String> {
             "CPython frame resolution only supported on Linux",
         ))
     }
+}
+
+/// Resolve the installed package version for a site-packages source file.
+///
+/// Walks `filename` up to the `site-packages/` (or `dist-packages/`)
+/// directory, then scans `*.dist-info/METADATA` files to extract the
+/// `Version:` field.
+///
+/// Matching strategy (in order):
+/// 1. `top_level.txt` — each line is a top-level import name (*most reliable*).
+/// 2. `RECORD` — CSV; checks for entries starting with `<pkg>/` or `<pkg>.py,`.
+/// 3. Case-insensitive `<stem>.dist-info` name match (*fallback*).
+///
+/// Returns the version string on success, or an empty string on any failure.
+pub fn resolve_version(filename: &str) -> String {
+    let pkg_name = match path_to_package(filename) {
+        Some(pkg) => pkg,
+        None => return String::new(),
+    };
+
+    let site_pkg_idx = {
+        let parts: Vec<&str> = filename.split('/').collect();
+        let mut idx = None;
+        for (i, part) in parts.iter().enumerate() {
+            if *part == "site-packages" || *part == "dist-packages" {
+                idx = Some(i);
+                break;
+            }
+        }
+        match idx {
+            Some(i) => i,
+            None => return String::new(),
+        }
+    };
+
+    let site_dir: String = {
+        let parts: Vec<&str> = filename.split('/').collect();
+        parts[..=site_pkg_idx].join("/")
+    };
+
+    let Ok(dir) = std::fs::read_dir(&site_dir) else {
+        return String::new();
+    };
+
+    let dist_infos: Vec<PathBuf> = dir
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_str()
+                .map(|n| n.ends_with(".dist-info"))
+                .unwrap_or(false)
+        })
+        .map(|e| e.path())
+        .collect();
+
+    if dist_infos.is_empty() {
+        return String::new();
+    }
+
+    // 1. Check top_level.txt for a matching import name.
+    for d in &dist_infos {
+        let tl = d.join("top_level.txt");
+        if let Ok(content) = std::fs::read_to_string(&tl) {
+            if content.lines().any(|l| l.trim() == pkg_name) {
+                let meta = d.join("METADATA");
+                if let Ok(mc) = std::fs::read_to_string(&meta) {
+                    if let Some(v) = parse_version(&mc) {
+                        return v;
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Check RECORD for paths rooted at the package directory.
+    for d in &dist_infos {
+        let record = d.join("RECORD");
+        if let Ok(content) = std::fs::read_to_string(&record) {
+            let pfx_dir = format!("{}/", pkg_name);
+            let pfx_mod = format!("{}.py,", pkg_name);
+            let matches = content
+                .lines()
+                .any(|l| l.starts_with(&pfx_dir) || l.starts_with(&pfx_mod));
+            if matches {
+                let meta = d.join("METADATA");
+                if let Ok(mc) = std::fs::read_to_string(&meta) {
+                    if let Some(v) = parse_version(&mc) {
+                        return v;
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Fallback: case-insensitive stem matching.
+    let pkg_lower = pkg_name.to_lowercase();
+    for d in &dist_infos {
+        let stem = d.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        if let Some(hyphen) = stem.rfind('-') {
+            let cand = &stem[..hyphen];
+            if cand.to_lowercase() == pkg_lower {
+                let meta = d.join("METADATA");
+                if let Ok(mc) = std::fs::read_to_string(&meta) {
+                    if let Some(v) = parse_version(&mc) {
+                        return v;
+                    }
+                }
+            }
+        }
+        if stem.to_lowercase() == pkg_lower {
+            let meta = d.join("METADATA");
+            if let Ok(mc) = std::fs::read_to_string(&meta) {
+                if let Some(v) = parse_version(&mc) {
+                    return v;
+                }
+            }
+        }
+    }
+
+    String::new()
+}
+
+/// Extract the `Version` field from a PEP 566 `METADATA` string.
+fn parse_version(metadata: &str) -> Option<String> {
+    for line in metadata.lines() {
+        if let Some(value) = line.strip_prefix("Version:") {
+            let v = value.trim();
+            if !v.is_empty() {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
 }
 
 /// Inspect every PID currently visible in `/proc` and return the set of
@@ -401,5 +597,207 @@ mod tests {
     #[test]
     fn resolve_frame_zero_returns_none() {
         assert!(resolve_frame(1, 0).is_none());
+    }
+
+    // ── resolve_version tests ──────────────────────────────────────────
+
+    /// Helper: creates a temporary directory and cleans up on drop.
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new() -> Self {
+            let path =
+                std::env::temp_dir().join(format!("sentinel-test-py-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+
+        /// Convenience: write a file (creating parent dirs).
+        fn write(&self, rel: &str, content: &str) {
+            let full = self.path.join(rel);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(&full, content).unwrap();
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    #[test]
+    fn resolve_version_top_level_found() {
+        let td = TempDir::new();
+        let site = td.path().join("lib/python3.11/site-packages");
+        let pkg_dir = site.join("requests");
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+
+        let dist_info = site.join("requests-2.31.0.dist-info");
+        std::fs::create_dir_all(&dist_info).unwrap();
+        std::fs::write(
+            dist_info.join("METADATA"),
+            "Metadata-Version: 2.1\nName: requests\nVersion: 2.31.0\n",
+        )
+        .unwrap();
+        std::fs::write(dist_info.join("top_level.txt"), "requests\nurllib3\n").unwrap();
+
+        let path = pkg_dir.join("sessions.py");
+        let path_str = path.to_string_lossy().into_owned();
+        assert_eq!(resolve_version(&path_str), "2.31.0");
+    }
+
+    #[test]
+    fn resolve_version_import_name_mismatch() {
+        let td = TempDir::new();
+        let site = td.path().join("lib/python3.11/site-packages");
+        let pkg_dir = site.join("yaml");
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+
+        let dist_info = site.join("PyYAML-6.0.1.dist-info");
+        std::fs::create_dir_all(&dist_info).unwrap();
+        std::fs::write(
+            dist_info.join("METADATA"),
+            "Metadata-Version: 2.1\nName: PyYAML\nVersion: 6.0.1\n",
+        )
+        .unwrap();
+        std::fs::write(dist_info.join("top_level.txt"), "yaml\n").unwrap();
+
+        let path = pkg_dir.join("__init__.py");
+        let path_str = path.to_string_lossy().into_owned();
+        assert_eq!(resolve_version(&path_str), "6.0.1");
+    }
+
+    #[test]
+    fn resolve_version_record_fallback() {
+        let td = TempDir::new();
+        let site = td.path().join("lib/python3.11/site-packages");
+        let pkg_dir = site.join("six");
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+
+        // No top_level.txt — only RECORD
+        let dist_info = site.join("six-1.16.0.dist-info");
+        std::fs::create_dir_all(&dist_info).unwrap();
+        std::fs::write(
+            dist_info.join("METADATA"),
+            "Metadata-Version: 2.1\nName: six\nVersion: 1.16.0\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dist_info.join("RECORD"),
+            "six/__init__.py,sha256=abc,100\nsix.py,,\n",
+        )
+        .unwrap();
+
+        let path = pkg_dir.join("__init__.py");
+        let path_str = path.to_string_lossy().into_owned();
+        assert_eq!(resolve_version(&path_str), "1.16.0");
+    }
+
+    #[test]
+    fn resolve_version_name_fallback() {
+        let td = TempDir::new();
+        let site = td.path().join("lib/python3.11/site-packages");
+        let pkg_dir = site.join("simplepkg");
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+
+        // Neither top_level.txt nor RECORD — rely on name-match fallback
+        let dist_info = site.join("simplepkg-0.9.0.dist-info");
+        std::fs::create_dir_all(&dist_info).unwrap();
+        std::fs::write(
+            dist_info.join("METADATA"),
+            "Metadata-Version: 2.1\nName: simplepkg\nVersion: 0.9.0\n",
+        )
+        .unwrap();
+
+        let path = pkg_dir.join("mod.py");
+        let path_str = path.to_string_lossy().into_owned();
+        assert_eq!(resolve_version(&path_str), "0.9.0");
+    }
+
+    #[test]
+    fn resolve_version_not_found() {
+        let td = TempDir::new();
+        let site = td.path().join("lib/python3.11/site-packages");
+        let pkg_dir = site.join("nometa");
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+        // No dist-info dir at all.
+
+        let path = pkg_dir.join("mod.py");
+        let path_str = path.to_string_lossy().into_owned();
+        assert_eq!(resolve_version(&path_str), "");
+    }
+
+    #[test]
+    fn resolve_version_outside_site_packages() {
+        assert_eq!(resolve_version("/app/main.py"), "");
+        assert_eq!(resolve_version("/usr/lib/python3.11/json/decoder.py"), "");
+    }
+
+    #[test]
+    fn resolve_version_different_distinfo_no_match() {
+        let td = TempDir::new();
+        let site = td.path().join("lib/python3.11/site-packages");
+        let pkg_dir = site.join("mypkg");
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+
+        // Dist-info for a different package
+        let dist_info = site.join("otherpkg-1.0.0.dist-info");
+        std::fs::create_dir_all(&dist_info).unwrap();
+        std::fs::write(
+            dist_info.join("METADATA"),
+            "Metadata-Version: 2.1\nName: otherpkg\nVersion: 1.0.0\n",
+        )
+        .unwrap();
+        std::fs::write(dist_info.join("top_level.txt"), "otherpkg\n").unwrap();
+
+        let path = pkg_dir.join("mod.py");
+        let path_str = path.to_string_lossy().into_owned();
+        assert_eq!(resolve_version(&path_str), "");
+    }
+
+    #[test]
+    fn resolve_version_dist_packages() {
+        let td = TempDir::new();
+        let site = td.path().join("lib/python3/dist-packages");
+        let pkg_dir = site.join("yaml");
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+
+        let dist_info = site.join("PyYAML-6.0.1.dist-info");
+        std::fs::create_dir_all(&dist_info).unwrap();
+        std::fs::write(
+            dist_info.join("METADATA"),
+            "Metadata-Version: 2.1\nName: PyYAML\nVersion: 6.0.1\n",
+        )
+        .unwrap();
+        std::fs::write(dist_info.join("top_level.txt"), "yaml\n").unwrap();
+
+        let path = pkg_dir.join("parser.py");
+        let path_str = path.to_string_lossy().into_owned();
+        assert_eq!(resolve_version(&path_str), "6.0.1");
+    }
+
+    #[test]
+    fn parse_version_extracts_value() {
+        let meta = "Metadata-Version: 2.1\nName: foo\nVersion: 1.2.3\n";
+        assert_eq!(parse_version(meta), Some("1.2.3".into()));
+    }
+
+    #[test]
+    fn parse_version_missing_field() {
+        let meta = "Metadata-Version: 2.1\nName: foo\n";
+        assert_eq!(parse_version(meta), None);
+    }
+
+    #[test]
+    fn parse_version_empty_value() {
+        let meta = "Metadata-Version: 2.1\nVersion:\nName: foo\n";
+        assert_eq!(parse_version(meta), None);
     }
 }

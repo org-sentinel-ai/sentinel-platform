@@ -20,6 +20,7 @@ pub struct ConnectEvent {
     pub timestamp_ns: u64,
     pub user_ip: u64,
     pub stack_id: i64,
+    pub py_frame_ptr: u64,
     pub syscall_kind: u8,
     pub enforcement_action: u8,
     pub _pad: [u8; 6],
@@ -91,7 +92,7 @@ mod tests {
         // If this assertion fires, an ABI mismatch crept in between
         // the BPF struct and its userspace mirror.  Tighten the gate
         // by updating *both* sides.
-        assert_eq!(core::mem::size_of::<ConnectEvent>(), 48);
+        assert_eq!(core::mem::size_of::<ConnectEvent>(), 56);
     }
 
     #[test]
