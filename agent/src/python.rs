@@ -203,11 +203,12 @@ pub fn resolve_frame(pid: u32, frame_ptr: u64) -> Option<PythonFrame> {
     let filename = match read_co_filename(pid, frame_ptr) {
         Ok(s) => s,
         Err(e) => {
-            trace!(pid, frame_ptr, error = %e, "py: failed to read co_filename");
+            debug!(pid, frame_ptr, error = %e, "py: failed to read co_filename");
             return None;
         }
     };
     let package = path_to_package(&filename);
+    debug!(pid, frame_ptr, %filename, ?package, "py: resolved frame");
     Some(PythonFrame {
         filename: filename.clone(),
         function: String::new(), // future: read co_name

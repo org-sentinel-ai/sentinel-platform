@@ -569,6 +569,7 @@ async fn consume_ringbuf(
                 syscall_kind = evt.syscall_kind,
                 stack_id = evt.stack_id,
                 frames = stack_ips.len(),
+                py_frame_ptr = evt.py_frame_ptr,
                 "ringbuf event"
             );
             process_event(
